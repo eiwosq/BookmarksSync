@@ -234,7 +234,7 @@ test("destination rolls back the previous Bookmarks Bar when applying a bookmark
 
   await assert.rejects(
     () => replaceWithSnapshot(sampleSnapshot(), fixture.api),
-    /previous Edge Bookmarks Bar was restored/
+    /previous Bookmarks Bar was restored/
   );
 
   const roots = fixture.getRoots();
