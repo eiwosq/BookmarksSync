@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "BookmarksSync — Firefox Destination",
+  "name": "BookmarksSync — Bookmark Destination",
   "version": "0.3.0",
   "description": "Synchronizes the Chrome Bookmarks Bar to Firefox on demand or at startup.",
   "permissions": [
@@ -15,7 +15,7 @@
     "type": "module"
   },
   "action": {
-    "default_title": "BookmarksSync — Firefox destination",
+    "default_title": "BookmarksSync — Bookmark destination",
     "default_popup": "popup.html"
   },
   "browser_specific_settings": {
