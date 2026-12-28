@@ -1,35 +1,59 @@
+import { getBrowserApi } from "./browser-api.js";
 import {
+  MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
+  validateSnapshot,
   type BrowserSnapshot,
   type NativeRequest,
   type NativeResponse
 } from "./protocol.js";
 
-const NATIVE_HOST_NAME = "io.github.eiwosq.bookmarkssync";
+export const SOURCE_NATIVE_HOST = "io.github.eiwosq.bookmarkssync.source";
+export const FIREFOX_DESTINATION_NATIVE_HOST =
+  "io.github.eiwosq.bookmarkssync.destination.firefox";
+export const CHROMIUM_DESTINATION_NATIVE_HOST =
+  "io.github.eiwosq.bookmarkssync.destination.chromium";
 
-function connectNative(): chrome.runtime.Port {
-  return chrome.runtime.connectNative(NATIVE_HOST_NAME);
-}
+export type DestinationBrowser = "firefox" | "chromium";
 
-function requestNative(request: NativeRequest): Promise<NativeResponse> {
+function requestNative(
+  hostName: string,
+  request: NativeRequest
+): Promise<NativeResponse> {
   return new Promise((resolve, reject) => {
-    const port = connectNative();
-    let settled = false;
+    const api = getBrowserApi();
+    let port: chrome.runtime.Port;
+    try {
+      port = api.runtime.connectNative(hostName);
+    } catch (error) {
+      reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
 
+    let settled = false;
     const finish = (callback: () => void): void => {
       if (settled) return;
       settled = true;
-      port.disconnect();
+      try {
+        port.disconnect();
+      } catch {
+        // The browser may already have closed the port.
+      }
       callback();
     };
 
-    port.onMessage.addListener((response: NativeResponse) => {
+    port.onMessage.addListener((message: unknown) => {
       finish(() => {
+        if (message === null || typeof message !== "object") {
+          reject(new Error("Native host returned a malformed response."));
+          return;
+        }
+        const response = message as NativeResponse;
         if (response.protocolVersion !== PROTOCOL_VERSION) {
           reject(new Error("Native host protocol version mismatch."));
           return;
         }
-        if (!response.ok) {
+        if (response.ok !== true) {
           reject(new Error(response.error ?? "Native host request failed."));
           return;
         }
@@ -38,31 +62,41 @@ function requestNative(request: NativeRequest): Promise<NativeResponse> {
     });
 
     port.onDisconnect.addListener(() => {
-      const message = chrome.runtime.lastError?.message ?? "Native host disconnected.";
-      finish(() => reject(new Error(message)));
+      const reason = api.runtime.lastError?.message ?? "Native host disconnected without a response.";
+      finish(() => reject(new Error(reason)));
     });
 
-    port.postMessage(request);
+    try {
+      const payload = new TextEncoder().encode(JSON.stringify(request));
+      if (payload.byteLength > MAX_MESSAGE_BYTES) {
+        finish(() => reject(new Error("Native Messaging request exceeds 900 KiB.")));
+        return;
+      }
+      port.postMessage(request);
+    } catch (error) {
+      finish(() => reject(error instanceof Error ? error : new Error(String(error))));
+    }
   });
 }
 
 export async function writeSnapshot(snapshot: BrowserSnapshot): Promise<void> {
-  await requestNative({
+  const validated = validateSnapshot(snapshot);
+  await requestNative(SOURCE_NATIVE_HOST, {
     protocolVersion: PROTOCOL_VERSION,
     type: "snapshot.write",
-    snapshot
+    snapshot: validated
   });
 }
 
-export async function readSnapshot(): Promise<BrowserSnapshot> {
-  const response = await requestNative({
+export async function readSnapshot(browser: DestinationBrowser): Promise<BrowserSnapshot> {
+  const hostName = browser === "firefox"
+    ? FIREFOX_DESTINATION_NATIVE_HOST
+    : CHROMIUM_DESTINATION_NATIVE_HOST;
+
+  const response = await requestNative(hostName, {
     protocolVersion: PROTOCOL_VERSION,
     type: "snapshot.read"
   });
 
-  if (!response.snapshot) {
-    throw new Error("Native host returned no snapshot.");
-  }
-
-  return response.snapshot;
+  return validateSnapshot(response.snapshot);
 }

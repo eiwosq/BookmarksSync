@@ -1,11 +1,19 @@
 {
   "manifest_version": 3,
   "name": "BookmarksSync — Chrome Source",
-  "version": "0.1.0",
-  "description": "Publishes the Chrome tab layout to the local BookmarksSync host.",
-  "permissions": ["tabs", "nativeMessaging"],
+  "version": "0.2.0",
+  "description": "Publishes the complete Chrome tab layout to the local BookmarksSync host.",
+  "minimum_chrome_version": "110",
+  "permissions": [
+    "tabs",
+    "nativeMessaging"
+  ],
   "background": {
-    "service_worker": "dist/source/service-worker.js",
+    "service_worker": "source/service-worker.js",
     "type": "module"
+  },
+  "action": {
+    "default_title": "BookmarksSync — Chrome source",
+    "default_popup": "popup.html"
   }
 }

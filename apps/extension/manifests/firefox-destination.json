@@ -1,16 +1,26 @@
 {
-  "manifest_version": 2,
+  "manifest_version": 3,
   "name": "BookmarksSync — Firefox Destination",
-  "version": "0.1.0",
-  "description": "Replaces tabs with the latest Google Chrome snapshot when Firefox starts.",
-  "permissions": ["tabs", "nativeMessaging"],
+  "version": "0.2.0",
+  "description": "Replaces normal Firefox windows with the latest Chrome snapshot at startup.",
+  "permissions": [
+    "tabs",
+    "nativeMessaging"
+  ],
   "background": {
-    "scripts": ["dist/destination/service-worker.js"]
+    "scripts": [
+      "destination/service-worker.js"
+    ],
+    "type": "module"
+  },
+  "action": {
+    "default_title": "BookmarksSync — Firefox destination",
+    "default_popup": "popup.html"
   },
   "browser_specific_settings": {
     "gecko": {
       "id": "bookmarkssync@eiwosq.github.io",
-      "strict_min_version": "109.0"
+      "strict_min_version": "128.0"
     }
   }
 }

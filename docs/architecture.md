@@ -2,21 +2,21 @@
 
 ## Product behavior
 
-Google Chrome is the only source of truth. Its extension publishes a complete tab snapshot to the local native host whenever the Chrome tab/window state changes. The host stores the latest snapshot on the current machine.
+Google Chrome is the only source of truth. Its extension publishes a complete tab snapshot to the local native host when the extension starts and whenever relevant Chrome tab/window state changes.
 
-Firefox and the selected Chromium destination browser are read-only consumers. Their extensions request the latest snapshot when their browser starts and reconcile their complete tab/window set with it. Destination browsers never publish state and changes in a destination browser never flow back to Chrome.
+Firefox and one selected Chromium destination browser are read-only consumers. Their extensions request the latest snapshot when the browser starts, then replace their normal windows and tabs with the Chrome snapshot. Destination browsers never publish state and changes in a destination browser never flow back to Chrome.
 
-If Chrome changes while a destination browser is already running, that destination is not updated in the background. It receives the new snapshot on its next startup (or a future explicit manual refresh feature).
+If Chrome changes while a destination browser is already running, that destination is not updated in the background. It receives the new snapshot on its next startup or after the user explicitly presses Synchronize tabs now in the extension popup.
 
 ## Components
 
-- Chrome source extension: collects windows and tabs and sends snapshot.write to the source host.
-- Destination extension: sends snapshot.read to its destination host during startup.
-- Native Messaging host: validates requests, enforces role permissions, and reads/writes the snapshot.
-- Snapshot store: atomically stores one JSON snapshot in the per-user application data directory.
-- Platform installers: copy the host files and register Native Messaging manifests using Windows registry entries or per-user Linux manifest directories.
+- **Chrome source extension:** collects normal, non-private windows and supported tabs; sends snapshot.write to the source host.
+- **Destination extensions:** wait briefly for startup session restoration, send snapshot.read to a read-only destination host, then stage replacement windows/tabs.
+- **Native Messaging host:** validates requests, enforces role permissions, and reads/writes the snapshot.
+- **Snapshot store:** atomically stores one JSON snapshot in the per-user application data directory.
+- **Platform installers:** copy the host files and register Native Messaging manifests using Windows registry entries or per-user Linux manifest directories.
 
-Browser extensions are intentionally not implemented as part of the native-host/platform work. The extension folder currently contains an early scaffold only.
+The browser extension code is shared TypeScript. The build creates separate manifests and packages for Chrome source, Firefox destination, and a Chromium destination.
 
 ## Least-privilege host registrations
 
@@ -28,7 +28,7 @@ Three host names are used so a destination extension cannot claim to be the sour
 | io.github.eiwosq.bookmarkssync.destination.firefox | destination | snapshot.read only | Firefox |
 | io.github.eiwosq.bookmarkssync.destination.chromium | destination | snapshot.read only | Edge / other configured Chromium browser |
 
-The browser enforces which extension IDs may launch each host through the Native Messaging manifest. A small platform launcher fixes the role and browser kind before starting Python; the host separately enforces which operation is allowed for that role. Both controls are intentional.
+The browser enforces which extension IDs may launch each host through the Native Messaging manifest. A small platform launcher fixes the role and browser kind before starting Python; the host separately enforces which operation is allowed for that role.
 
 ## Snapshot storage
 
@@ -39,21 +39,22 @@ Default locations:
 
 BOOKMARKSSYNC_DATA_DIR overrides the directory. Writes use a temporary file in the same directory, flush the file, and atomically replace snapshot.json. A process lock serializes access across concurrently launched host instances.
 
-The snapshot stores URLs and page titles from Chrome. It does not store cookies, passwords, browser history, page contents, or authentication state. Empty snapshots are rejected to prevent transient startup failures or a source session containing only internal browser pages from causing a destination to close all of its tabs.
+The snapshot stores URLs and page titles from Chrome. It does not store cookies, passwords, browser history, page contents, or authentication state. Empty snapshots are rejected so an extension startup failure or a source session containing only internal pages cannot make a destination close all its tabs.
 
-## Destination reconciliation contract
+## Snapshot collection
 
-The destination extension implementation must:
+The Chrome source extension queries normal windows with populated tabs. It excludes incognito/private windows and unsupported browser-internal URL schemes. It retains source window order, tab order, pinned state, active tabs, focus state, titles, and last-accessed timestamps when available.
 
-1. Read and fully validate a snapshot before closing or changing any existing tabs.
-2. Recreate the source window structure and tab order.
-3. Recreate supported HTTP, HTTPS, and file URLs; browser-internal pages are not part of the snapshot.
-4. Restore pinned state and active tabs where the destination browser API permits it.
-5. Treat replacement as idempotent and handle startup-session restoration races.
-6. Never send a write request to any destination host.
+Relevant Chrome events schedule a debounced snapshot write. A burst of tab events is collapsed into a complete latest snapshot. The native host uses the last valid snapshot when collection or validation fails.
 
-The native host does not manipulate browser windows itself; that work belongs to each browser extension API.
+## Destination reconciliation
+
+A destination extension reads and validates the full snapshot before modifying the browser. It records existing normal, non-private windows, creates new windows and tabs from the source snapshot, restores pinned/active/focused state, and removes the previous normal windows only after all replacement tabs were created.
+
+If staging fails, newly created windows are removed and old windows remain. Incognito/private windows are not selected or closed. The extension does not continuously synchronize a running destination browser.
+
+The browser APIs do not expose a universal session-restoration-complete event. The startup handler uses a bounded grace period and stable window/tab sampling before reading the snapshot. A toolbar popup provides a manual synchronization action that skips the startup wait.
 
 ## Platform strategy
 
-The Python host and protocol are platform-independent. Windows and Linux have separate installers because Native Messaging registration differs. Windows is the initial implementation target, but both installers are included and share the same host implementation.
+The Python host and protocol are platform-independent. Windows and Linux have separate installers because Native Messaging registration differs. The TypeScript extension code is shared; browser-specific manifests and output directories are generated by the extension build.
