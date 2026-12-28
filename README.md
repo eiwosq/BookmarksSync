@@ -2,57 +2,94 @@
 
 A local, one-way browser tab replication tool.
 
-Google Chrome is the authoritative source. Supported destination browsers read the latest Chrome tab snapshot when they start and replace their existing tabs with that snapshot.
+Google Chrome is the authoritative source. A destination browser (initially Firefox and one Chromium-based browser such as Microsoft Edge) reads the latest Chrome tab snapshot when it starts and replaces its existing tabs with that snapshot. A running destination browser is not updated when Chrome changes; it picks up the latest snapshot on its next launch.
 
-## Planned browser support
+The project is designed to work without a remote server, cloud account, or network listener.
 
-- Google Chrome — source browser.
-- Mozilla Firefox — destination browser.
-- Chromium-based destination browser — shared Chromium extension build, subject to compatibility testing.
+## Project status
 
-## Platforms
+**Native host and platform layer:** implemented in Python, with Windows and Linux installers, role-restricted Native Messaging hosts, atomic local snapshot storage, protocol validation, unit tests, and CI.
 
-- Windows — first implementation target.
-- Linux — planned platform, with a platform-specific Native Messaging host installer.
-
-The application is designed to work without a remote server or cloud service.
+**Browser extensions:** not implemented yet. The existing apps/extension directory is an early scaffold and is not a working extension release. Extension IDs must be supplied to the installers once the browser extensions are implemented and packaged.
 
 ## Architecture
 
-```text
-Chrome extension (source)
-        |
-        | Native Messaging
-        v
-Local Native Messaging host
-        |
-        +---- local snapshot storage
-        |
-        +---- Native Messaging host for destination browser
-                       ^
-                       |
-             Destination extension
-             (runs on browser startup)
-```
+~~~text
+Google Chrome extension (source)
+          |
+          | Native Messaging: snapshot.write
+          v
+  Source Native Messaging host
+          |
+          v
+     Local snapshot.json
+          ^
+          |
+ Destination Native Messaging host
+          ^
+          |
+Firefox / Chromium extension (destination)
+   Native Messaging: snapshot.read
+~~~
 
-The native host is the local bridge between browser extensions and the snapshot file. Browser-specific extension code remains separate from the platform-specific host installation.
+The source and destination hosts have separate names and permissions. The source host can write snapshots but cannot read them. Destination hosts can read snapshots but cannot write them.
 
 ## Repository layout
 
-- `apps/extension/` — shared TypeScript WebExtensions code and browser-specific manifests.
-- `apps/native-host/` — local Native Messaging host.
-- `platforms/windows/` — Windows host registration and installation scripts.
-- `platforms/linux/` — planned Linux host registration and installation scripts.
-- `docs/` — architecture, protocol, and development documentation.
+- apps/extension/ — future shared WebExtensions code and browser-specific manifests.
+- src/bookmarkssync/ — cross-platform Native Messaging host implementation.
+- native_host.py — installed host launcher.
+- platforms/windows/ — PowerShell installer and uninstaller.
+- platforms/linux/ — shell installer and uninstaller.
+- docs/ — architecture, protocol, security, installation, and development documentation.
+- tests/ — protocol, storage, and Native Messaging tests.
 
-## Current status
+## Requirements
 
-This repository contains the initial project scaffold. Tab collection, snapshot persistence, destination reconciliation, and installers are not implemented yet.
+- Python 3.11 or newer.
+- Windows 10+ or a Linux desktop environment.
+- No third-party Python runtime packages.
 
-## Development
+## Tests
 
-Development instructions will be added with the first working vertical slice.
+~~~bash
+python -m compileall -q src tests native_host.py
+PYTHONPATH=src python -m unittest discover -s tests -v
+bash -n platforms/linux/install.sh platforms/linux/uninstall.sh
+bash tests/test_linux_installer.sh
+~~~
 
-## Security
+The Windows CI job additionally runs tests/test_windows_installer.ps1 in an isolated temporary Local AppData directory and cleans up its test registry entries.
 
-The native host must only accept messages from explicitly supported extension origins. It must validate all incoming messages and never execute data received from browser extensions.
+## Installation
+
+Windows:
+
+~~~powershell
+.\platforms\windows\install.ps1 -ChromeSourceExtensionId '<Chrome extension ID>' -FirefoxDestinationExtensionId 'bookmarkssync@eiwosq.github.io' -ChromiumBrowser 'Edge' -ChromiumDestinationExtensionId '<Chromium extension ID>'
+~~~
+
+Linux:
+
+~~~bash
+./platforms/linux/install.sh \
+  --chrome-source-id '<Chrome extension ID>' \
+  --firefox-destination-id 'bookmarkssync@eiwosq.github.io' \
+  --chromium-browser edge \
+  --chromium-destination-id '<Chromium extension ID>'
+~~~
+
+The installers can stage the Native Messaging host before extension IDs are available. Chrome and Chromium registrations are skipped when their extension IDs are omitted. Firefox defaults to the reserved scaffold ID; pass an empty ID to skip its registration until the extension is ready. See docs/windows-install.md and docs/linux-install.md.
+
+## Data and privacy
+
+The latest snapshot is stored locally:
+
+- Windows: %LOCALAPPDATA%\BookmarksSync\data\snapshot.json
+- Linux: $XDG_STATE_HOME/bookmarkssync/snapshot.json, defaulting to ~/.local/state/bookmarkssync/snapshot.json.
+
+BOOKMARKSSYNC_DATA_DIR overrides the data directory. The snapshot contains open-tab URLs and titles, so it may contain sensitive information. It is not committed to the repository or transmitted over the network. See docs/security.md. A local management CLI provides status, show, validate, and clear commands when the Python package is installed.
+
+## Scope
+
+The native host does not create or close browser tabs itself. The browser extensions will perform destination reconciliation using each browser's tab/window APIs. The planned behavior is a full replacement of destination windows/tabs with the saved Chrome snapshot at destination startup.

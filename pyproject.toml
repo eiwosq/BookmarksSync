@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bookmarkssync-native-host"
+version = "0.2.0"
+description = "Local Native Messaging host for one-way browser tab replication"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "BookmarksSync contributors" }]
+dependencies = []
+
+[project.scripts]
+bookmarkssync = "bookmarkssync.cli:main"
+bookmarkssync-native-host = "bookmarkssync.native_host:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

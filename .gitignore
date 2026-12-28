@@ -1,25 +1,29 @@
-# Dependencies
-node_modules/
-.venv/
-venv/
-
-# Build output
-dist/
-build/
-out/
-*.zip
-
 # Python
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+build/
+dist-python/
+.venv/
+venv/
 
-# Local state and runtime files
+# Node / browser extension build
+node_modules/
+dist/
+build/
+out/
+*.zip
+
+# Local application data / snapshots
 *.log
 *.tmp
 data/
-*.jsonl
+snapshot.json
 
 # Editors and operating systems
 .vscode/

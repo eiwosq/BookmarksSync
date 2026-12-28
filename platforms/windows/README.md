@@ -1,13 +1,10 @@
 # Windows
 
-Windows is the first implementation target.
+Windows is the first implementation target and has a complete per-user PowerShell installer and uninstaller.
 
-Planned installer responsibilities:
+- install.ps1 stages the Python host and three role-specific .bat launchers.
+- Native Messaging manifests are registered under the current user's Chrome, Firefox, and selected Chromium registry keys.
+- No administrator privileges are required.
+- uninstall.ps1 removes only BookmarksSync registrations/program files and preserves the saved snapshot unless -RemoveData is specified.
 
-- Create an application data directory under the current user's local application data.
-- Install or provision the native host runtime.
-- Generate the Native Messaging manifest with the absolute host executable path.
-- Register the manifest for supported Chrome, Chromium, and Firefox installations.
-- Provide an uninstall script that removes only BookmarksSync-owned files and registry entries.
-
-No installer is implemented yet.
+See docs/windows-install.md for setup and verification instructions.
