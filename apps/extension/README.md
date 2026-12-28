@@ -39,9 +39,9 @@ The destination is not updated continuously while it remains open. Use the popup
 
 ## Permanent Firefox installation
 
-The Firefox package uses the fixed add-on ID `bookmarkssync@eiwosq.github.io` and requires Firefox 140 or newer. For permanent installation, submit the built Firefox package to AMO with **On your own** distribution, download the signed XPI, and install it through `about:addons`. Temporary loading through `about:debugging` is intended only for development.
+The Firefox package uses the fixed add-on ID `bookmarkssync@eiwosq.github.io` and supports Firefox 128 or newer. For permanent installation, submit the built Firefox package to AMO with **On your own** distribution, download the signed XPI, and install it through `about:addons`. Temporary loading through `about:debugging` is intended only for development.
 
-The manifest declares `bookmarksInfo` because the bookmark snapshot is exchanged with the local Native Messaging host. The host stores it on the same computer; the extension does not send bookmarks to a remote service.
+The manifest declares `required: ["none"]`: the Firefox add-on sends only a fixed `snapshot.read` request to the local Native Messaging host. It does not send Firefox bookmark contents or other personal data to the host or to a remote service. The host returns the Chrome snapshot locally.
 
 ## Safety and limitations
 
