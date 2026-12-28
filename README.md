@@ -51,9 +51,9 @@ Load the matching directory as an unpacked extension:
 - Chrome: open chrome://extensions, enable Developer mode, select **Load unpacked**, and choose chrome-source.
 - Edge: open edge://extensions, enable Developer mode, select **Load unpacked**, and choose chromium-destination.
 - Firefox development: open about:debugging#/runtime/this-firefox, select **Load Temporary Add-on**, and choose firefox-destination/manifest.json.
-- Firefox permanent installation: submit the built package to AMO using **On your own** distribution, download the signed XPI, then install it through about:addons. Firefox 140 or newer is required.
+- Firefox permanent installation: submit the built package to AMO using **On your own** distribution, download the signed XPI, then install it through about:addons. The package keeps compatibility with Firefox 128 and newer.
 
-The Firefox manifest declares `bookmarksInfo` because the bookmark snapshot is exchanged with the locally installed Native Messaging host. The host stores the snapshot on this computer; BookmarksSync does not send it to a remote service.
+The Firefox manifest declares `required: ["none"]`: the Firefox add-on sends only a fixed `snapshot.read` request to the local Native Messaging host. It does not send Firefox bookmark contents or other personal data to the host or to a remote service. The host returns the Chrome snapshot locally.
 
 Copy each extension ID from its browser's extension management page. Firefox's ID is bookmarkssync@eiwosq.github.io.
 
