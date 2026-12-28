@@ -14,9 +14,9 @@ for arg in "$@"; do
   esac
 done
 
-DATA_HOME="\${XDG_DATA_HOME:-$HOME/.local/share}"
-STATE_HOME="\${XDG_STATE_HOME:-$HOME/.local/state}"
-CONFIG_HOME="\${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 APP_DIR="$DATA_HOME/bookmarkssync"
 NAMES=(
   io.github.eiwosq.bookmarkssync.source
@@ -30,8 +30,8 @@ DIRS=(
   "$CONFIG_HOME/chromium/NativeMessagingHosts"
   "$CONFIG_HOME/BraveSoftware/Brave-Browser/NativeMessagingHosts"
 )
-for directory in "\${DIRS[@]}"; do
-  for name in "\${NAMES[@]}"; do
+for directory in "${DIRS[@]}"; do
+  for name in "${NAMES[@]}"; do
     rm -f -- "$directory/$name.json"
   done
 done
