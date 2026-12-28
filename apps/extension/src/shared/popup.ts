@@ -29,7 +29,7 @@ if (isSource) {
 
 autoCheckbox.addEventListener("change", () => {
   if (autoCheckbox.checked && !window.confirm(
-    "Enable automatic synchronization at Edge startup? Each run replaces the Edge Bookmarks Bar contents with Chrome's copy. Other bookmark folders and open tabs are not changed."
+    "Enable automatic synchronization at this browser's startup? Each run replaces this browser's Bookmarks Bar contents with Chrome's copy. Other bookmark folders and open tabs are not changed."
   )) {
     autoCheckbox.checked = false;
     return;
@@ -37,7 +37,7 @@ autoCheckbox.addEventListener("change", () => {
 
   void api.storage.local.set({ [AUTO_SYNC_KEY]: autoCheckbox.checked }).then(() => {
     status.textContent = autoCheckbox.checked
-      ? "Automatic synchronization is enabled for the next Edge startup."
+      ? "Automatic synchronization is enabled for the next this browser's startup."
       : "Automatic synchronization is disabled.";
   }).catch((error: unknown) => {
     autoCheckbox.checked = false;
@@ -47,7 +47,7 @@ autoCheckbox.addEventListener("change", () => {
 
 button.addEventListener("click", () => {
   if (!isSource && !window.confirm(
-    "Replace the contents of this browser's Bookmarks Bar with the latest Chrome copy? Existing Edge items in the Bookmarks Bar will be replaced. Other bookmark folders and open tabs will not be changed."
+    "Replace the contents of this browser's Bookmarks Bar with the latest Chrome copy? Existing items in this browser's Bookmarks Bar will be replaced. Other bookmark folders and open tabs will not be changed."
   )) {
     return;
   }
