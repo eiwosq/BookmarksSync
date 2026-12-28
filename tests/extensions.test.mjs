@@ -151,7 +151,8 @@ test("build emits bookmark-only permissions for Chrome and Edge", async () => {
     { required: ["none"] }
   );
   assert.equal(firefox.name, "BookmarksSync — Bookmark Destination");
-  assert.ok(!/\\b(?:Firefox|Mozilla)\\b/i.test(firefox.name));
+  assert.ok(!firefox.name.includes("Firefox"));
+  assert.ok(!firefox.name.includes("Mozilla"));
 });
 
 test("Chrome collector captures only the Bookmarks Bar and retains nested folders and order", async () => {
