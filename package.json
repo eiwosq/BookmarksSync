@@ -1,0 +1,16 @@
+{
+  "name": "bookmarks-sync",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local one-way browser tab replication from Google Chrome to other browsers.",
+  "workspaces": [
+    "apps/extension"
+  ],
+  "scripts": {
+    "build": "npm --workspace apps/extension run build",
+    "typecheck": "npm --workspace apps/extension run typecheck"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
