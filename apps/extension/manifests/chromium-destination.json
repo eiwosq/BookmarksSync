@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "BookmarksSync — Chromium Destination",
+  "version": "0.1.0",
+  "description": "Replaces tabs with the latest Google Chrome snapshot when the browser starts.",
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": {
+    "service_worker": "dist/destination/service-worker.js",
+    "type": "module"
+  }
+}
