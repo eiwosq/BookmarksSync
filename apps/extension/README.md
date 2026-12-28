@@ -37,6 +37,12 @@ Before changing the target tree, the extension stores a recursive backup in exte
 
 The destination is not updated continuously while it remains open. Use the popup button for immediate synchronization, or enable startup synchronization.
 
+## Permanent Firefox installation
+
+The Firefox package uses the fixed add-on ID `bookmarkssync@eiwosq.github.io` and requires Firefox 140 or newer. For permanent installation, submit the built Firefox package to AMO with **On your own** distribution, download the signed XPI, and install it through `about:addons`. Temporary loading through `about:debugging` is intended only for development.
+
+The manifest declares `bookmarksInfo` because the bookmark snapshot is exchanged with the local Native Messaging host. The host stores it on the same computer; the extension does not send bookmarks to a remote service.
+
 ## Safety and limitations
 
 - The source Chrome profile is authoritative; destination-only items inside the Bookmarks Bar are replaced.
