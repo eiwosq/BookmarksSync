@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "BookmarksSync — Chrome Source",
+  "version": "0.1.0",
+  "description": "Publishes the Chrome tab layout to the local BookmarksSync host.",
+  "permissions": ["tabs", "nativeMessaging"],
+  "background": {
+    "service_worker": "dist/source/service-worker.js",
+    "type": "module"
+  }
+}
