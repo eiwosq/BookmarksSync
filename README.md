@@ -53,7 +53,7 @@ Load the matching directory as an unpacked extension:
 - Firefox development: open about:debugging#/runtime/this-firefox, select **Load Temporary Add-on**, and choose firefox-destination/manifest.json.
 - Firefox permanent installation: submit the built package to AMO using **On your own** distribution, download the signed XPI, then install it through about:addons. The package keeps compatibility with Firefox 128 and newer.
 
-The Firefox manifest declares `required: ["none"]`: the Firefox add-on sends only a fixed `snapshot.read` request to the local Native Messaging host. It does not send Firefox bookmark contents or other personal data to the host or to a remote service. The host returns the Chrome snapshot locally.
+The Firefox build uses the neutral add-on name `BookmarksSync — Bookmark Destination` to comply with Mozilla trademark rules. Its manifest declares `required: ["none"]`: the Firefox add-on sends only a fixed `snapshot.read` request to the local Native Messaging host. It does not send Firefox bookmark contents or other personal data to the host or to a remote service. The host returns the Chrome snapshot locally.
 
 Copy each extension ID from its browser's extension management page. Firefox's ID is bookmarkssync@eiwosq.github.io.
 
