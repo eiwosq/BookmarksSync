@@ -145,10 +145,10 @@ test("build emits bookmark-only permissions for Chrome and Edge", async () => {
   assert.ok(destination.permissions.includes("storage"));
   assert.equal(destination.background.service_worker, "destination/service-worker.js");
 
-  assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, "140.0");
+  assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, "128.0");
   assert.deepEqual(
     firefox.browser_specific_settings.gecko.data_collection_permissions,
-    { required: ["bookmarksInfo"] }
+    { required: ["none"] }
   );
 });
 
