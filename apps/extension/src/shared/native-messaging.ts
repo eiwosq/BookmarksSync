@@ -3,7 +3,7 @@ import {
   MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   validateSnapshot,
-  type BrowserSnapshot,
+  type BookmarkSnapshot,
   type NativeRequest,
   type NativeResponse
 } from "./protocol.js";
@@ -16,10 +16,7 @@ export const CHROMIUM_DESTINATION_NATIVE_HOST =
 
 export type DestinationBrowser = "firefox" | "chromium";
 
-function requestNative(
-  hostName: string,
-  request: NativeRequest
-): Promise<NativeResponse> {
+function requestNative(hostName: string, request: NativeRequest): Promise<NativeResponse> {
   return new Promise((resolve, reject) => {
     const api = getBrowserApi();
     let port: chrome.runtime.Port;
@@ -34,11 +31,7 @@ function requestNative(
     const finish = (callback: () => void): void => {
       if (settled) return;
       settled = true;
-      try {
-        port.disconnect();
-      } catch {
-        // The browser may already have closed the port.
-      }
+      try { port.disconnect(); } catch { /* The browser may already have closed the port. */ }
       callback();
     };
 
@@ -50,7 +43,7 @@ function requestNative(
         }
         const response = message as NativeResponse;
         if (response.protocolVersion !== PROTOCOL_VERSION) {
-          reject(new Error("Native host protocol version mismatch."));
+          reject(new Error("Native host protocol version mismatch. Reinstall the updated host."));
           return;
         }
         if (response.ok !== true) {
@@ -62,7 +55,8 @@ function requestNative(
     });
 
     port.onDisconnect.addListener(() => {
-      const reason = api.runtime.lastError?.message ?? "Native host disconnected without a response.";
+      const reason = api.runtime.lastError?.message ??
+        "Native host disconnected without a response.";
       finish(() => reject(new Error(reason)));
     });
 
@@ -79,7 +73,7 @@ function requestNative(
   });
 }
 
-export async function writeSnapshot(snapshot: BrowserSnapshot): Promise<void> {
+export async function writeSnapshot(snapshot: BookmarkSnapshot): Promise<void> {
   const validated = validateSnapshot(snapshot);
   await requestNative(SOURCE_NATIVE_HOST, {
     protocolVersion: PROTOCOL_VERSION,
@@ -88,15 +82,13 @@ export async function writeSnapshot(snapshot: BrowserSnapshot): Promise<void> {
   });
 }
 
-export async function readSnapshot(browser: DestinationBrowser): Promise<BrowserSnapshot> {
+export async function readSnapshot(browser: DestinationBrowser): Promise<BookmarkSnapshot> {
   const hostName = browser === "firefox"
     ? FIREFOX_DESTINATION_NATIVE_HOST
     : CHROMIUM_DESTINATION_NATIVE_HOST;
-
   const response = await requestNative(hostName, {
     protocolVersion: PROTOCOL_VERSION,
     type: "snapshot.read"
   });
-
   return validateSnapshot(response.snapshot);
 }

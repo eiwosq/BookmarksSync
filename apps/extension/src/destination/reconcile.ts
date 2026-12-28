@@ -1,122 +1,182 @@
 import { getBrowserApi } from "../shared/browser-api.js";
-import { validateSnapshot, type BrowserSnapshot, type WindowSnapshot } from "../shared/protocol.js";
+import { validateSnapshot, type BookmarkEntry, type BookmarkSnapshot } from "../shared/protocol.js";
 
-function getReplicableWindows(snapshot: BrowserSnapshot): WindowSnapshot[] {
-  return snapshot.windows.filter((window) => window.tabs.length > 0);
+const BACKUP_KEY = "bookmarkssync.pendingBookmarksBarBackup";
+type BookmarkApiNode = chrome.bookmarks.BookmarkTreeNode & { folderType?: string; unmodifiable?: string };
+
+interface PendingBackup {
+  createdAt: string;
+  children: BookmarkEntry[];
 }
 
-function getFocusedWindowIndex(windows: WindowSnapshot[]): number {
-  const focusedIndex = windows.findIndex((window) => window.focused);
-  return focusedIndex >= 0 ? focusedIndex : 0;
+interface ToolbarState {
+  id: string;
+  children: BookmarkEntry[];
+  rawChildren: chrome.bookmarks.BookmarkTreeNode[];
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export interface BookmarkSyncResult {
+  bookmarksCreated: number;
+  foldersCreated: number;
+  bookmarksRemoved: number;
+  foldersRemoved: number;
+}
+
+function findBookmarksBar(roots: chrome.bookmarks.BookmarkTreeNode[]): chrome.bookmarks.BookmarkTreeNode {
+  const children = roots[0]?.children ?? [];
+  const toolbar = children.find(
+    (node) => (node as BookmarkApiNode).folderType === "bookmarks-bar"
+  ) ?? children.find((node) => node.id === "toolbar_____")
+    ?? children.find((node) => node.id === "1")
+    ?? children[0];
+
+  if (!toolbar || toolbar.url !== undefined) {
+    throw new Error("Could not identify this browser's built-in Bookmarks Bar.");
+  }
+  return toolbar;
+}
+
+function toEntry(node: chrome.bookmarks.BookmarkTreeNode, depth = 0): BookmarkEntry {
+  if (depth > 64) throw new Error("The destination bookmark tree is nested too deeply.");
+  if (typeof node.url === "string") return { type: "bookmark", title: node.title ?? "", url: node.url };
+  return {
+    type: "folder",
+    title: node.title ?? "",
+    children: (node.children ?? []).map((child) => toEntry(child, depth + 1))
+  };
+}
+
+function countEntries(entries: BookmarkEntry[]): { bookmarks: number; folders: number } {
+  let bookmarks = 0;
+  let folders = 0;
+  const visit = (entry: BookmarkEntry): void => {
+    if (entry.type === "bookmark") bookmarks += 1;
+    else {
+      folders += 1;
+      entry.children.forEach(visit);
+    }
+  };
+  entries.forEach(visit);
+  return { bookmarks, folders };
+}
+
+function assertRemovable(nodes: chrome.bookmarks.BookmarkTreeNode[]): void {
+  const visit = (node: chrome.bookmarks.BookmarkTreeNode): void => {
+    if ((node as BookmarkApiNode).unmodifiable === "managed") {
+      throw new Error("The destination Bookmarks Bar contains a managed, read-only item.");
+    }
+    (node.children ?? []).forEach(visit);
+  };
+  nodes.forEach(visit);
+}
+
+async function clearChildren(api: typeof chrome, parentId: string): Promise<void> {
+  const children = await api.bookmarks.getChildren(parentId);
+  assertRemovable(children);
+  for (const child of [...children].reverse()) await api.bookmarks.removeTree(child.id);
+}
+
+async function createEntries(api: typeof chrome, parentId: string, entries: BookmarkEntry[]): Promise<void> {
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry.type === "bookmark") {
+      await api.bookmarks.create({ parentId, index, title: entry.title, url: entry.url });
+    } else {
+      const folder = await api.bookmarks.create({ parentId, index, title: entry.title });
+      await createEntries(api, folder.id, entry.children);
+    }
+  }
+}
+
+async function readToolbar(api: typeof chrome): Promise<ToolbarState> {
+  const roots = await api.bookmarks.getTree();
+  const toolbar = findBookmarksBar(roots);
+  const rawChildren = toolbar.children ?? [];
+  return {
+    id: toolbar.id,
+    rawChildren,
+    children: rawChildren.map((node) => toEntry(node))
+  };
+}
+
+async function readBackup(api: typeof chrome): Promise<PendingBackup | undefined> {
+  const values = await api.storage.local.get(BACKUP_KEY);
+  const raw = values[BACKUP_KEY];
+  if (!raw || typeof raw !== "object") return undefined;
+  const backup = raw as Partial<PendingBackup>;
+  if (!Array.isArray(backup.children)) {
+    throw new Error("An interrupted synchronization backup is malformed; it was retained.");
+  }
+  const createdAt = typeof backup.createdAt === "string" ? backup.createdAt : new Date().toISOString();
+  const normalized = validateSnapshot({
+    protocolVersion: 2, source: "chrome", generatedAt: createdAt, bookmarks: backup.children
+  });
+  return { createdAt, children: normalized.bookmarks };
+}
+
+/** Restore the destination toolbar after a browser or extension interruption. */
+export async function recoverInterruptedSync(api: typeof chrome = getBrowserApi()): Promise<void> {
+  const backup = await readBackup(api);
+  if (!backup) return;
+  const toolbar = await readToolbar(api);
+  assertRemovable(toolbar.rawChildren);
+  await clearChildren(api, toolbar.id);
+  await createEntries(api, toolbar.id, backup.children);
+  await api.storage.local.remove(BACKUP_KEY);
 }
 
 /**
- * Replace every normal, non-private destination window with a staged copy of
- * the Chrome snapshot. Existing tabs are not removed until every new tab has
- * been created successfully.
+ * Replace only the destination Bookmarks Bar. Other bookmark roots, open tabs,
+ * windows, history, and browser sessions are never queried or modified.
+ * A complete backup is stored before the first mutation.
  */
 export async function replaceWithSnapshot(
   untrustedSnapshot: unknown,
   api: typeof chrome = getBrowserApi()
-): Promise<{ windowsCreated: number; tabsCreated: number; oldWindowsRemoved: number }> {
-  const snapshot = validateSnapshot(untrustedSnapshot);
-  const sourceWindows = getReplicableWindows(snapshot);
-  if (sourceWindows.length === 0) {
-    throw new Error("Chrome snapshot contains no non-empty windows.");
-  }
+): Promise<BookmarkSyncResult> {
+  const snapshot: BookmarkSnapshot = validateSnapshot(untrustedSnapshot);
+  await recoverInterruptedSync(api);
 
-  const existingWindows = await api.windows.getAll({
-    populate: true,
-    windowTypes: ["normal"]
-  });
-  const oldWindowIds = existingWindows
-    .filter((window) => window.id !== undefined && !window.incognito)
-    .map((window) => window.id as number);
+  const current = await readToolbar(api);
+  const oldCounts = countEntries(current.children);
+  assertRemovable(current.rawChildren);
 
-  const createdWindowIds: number[] = [];
-  const destinationTabIds: number[][] = [];
+  const backup: PendingBackup = { createdAt: new Date().toISOString(), children: current.children };
+  await api.storage.local.set({ [BACKUP_KEY]: backup });
 
   try {
-    for (const sourceWindow of sourceWindows) {
-      const newWindow = await api.windows.create({
-        type: "normal",
-        focused: false
-      });
-      if (newWindow.id === undefined) {
-        throw new Error("Browser did not return an ID for a newly created window.");
-      }
-
-      const newWindowId = newWindow.id;
-      createdWindowIds.push(newWindowId);
-
-      const initialTabs = await api.tabs.query({ windowId: newWindowId });
-      const initialTab = initialTabs[0];
-      if (initialTab?.id === undefined) {
-        throw new Error("New destination window did not contain its initial tab.");
-      }
-
-      const sourceTabs = [...sourceWindow.tabs].sort((left, right) => left.index - right.index);
-      const firstSourceTab = sourceTabs[0];
-      await api.tabs.update(initialTab.id, {
-        url: firstSourceTab.url,
-        pinned: firstSourceTab.pinned
-      });
-
-      const newTabIds = [initialTab.id];
-      for (let index = 1; index < sourceTabs.length; index += 1) {
-        const sourceTab = sourceTabs[index];
-        const createdTab = await api.tabs.create({
-          windowId: newWindowId,
-          index,
-          url: sourceTab.url,
-          pinned: sourceTab.pinned,
-          active: false
-        });
-        if (createdTab.id === undefined) {
-          throw new Error("Browser did not return an ID for a newly created tab.");
-        }
-        newTabIds.push(createdTab.id);
-      }
-
-      const sourceActiveIndex = sourceTabs.findIndex((tab) => tab.active);
-      const activeIndex = sourceActiveIndex >= 0 ? sourceActiveIndex : 0;
-      await api.tabs.update(newTabIds[activeIndex], { active: true });
-      destinationTabIds.push(newTabIds);
+    await clearChildren(api, current.id);
+    await createEntries(api, current.id, snapshot.bookmarks);
+    const verified = await readToolbar(api);
+    if (JSON.stringify(verified.children) !== JSON.stringify(snapshot.bookmarks)) {
+      throw new Error("The destination Bookmarks Bar did not match the source after writing.");
     }
-
-    const focusedIndex = getFocusedWindowIndex(sourceWindows);
-    await api.windows.update(createdWindowIds[focusedIndex], { focused: true });
+    await api.storage.local.remove(BACKUP_KEY);
   } catch (error) {
-    // Roll back only the new staged windows. The original browsing session is
-    // deliberately untouched when staging fails.
-    await Promise.allSettled(
-      createdWindowIds.map((windowId) => api.windows.remove(windowId))
-    );
+    try {
+      const latest = await readToolbar(api);
+      assertRemovable(latest.rawChildren);
+      await clearChildren(api, latest.id);
+      await createEntries(api, latest.id, backup.children);
+      await api.storage.local.remove(BACKUP_KEY);
+    } catch (rollbackError) {
+      throw new Error(
+        "Bookmark synchronization failed and automatic rollback could not finish. " +
+        "The recovery backup remains in extension storage. Original error: " +
+        String(error) + ". Rollback error: " + String(rollbackError)
+      );
+    }
     throw new Error(
-      "Could not stage the Chrome snapshot; old tabs were preserved. " + errorMessage(error)
+      "Bookmark synchronization failed; the previous Bookmarks Bar was restored. " +
+      (error instanceof Error ? error.message : String(error))
     );
   }
 
-  // All target tabs are now present. Close the old normal windows only after
-  // the replacement is complete. Incognito windows were never selected.
-  const removalResults = await Promise.allSettled(
-    oldWindowIds.map((windowId) => api.windows.remove(windowId))
-  );
-  const removalFailures = removalResults.filter((result) => result.status === "rejected");
-  if (removalFailures.length > 0) {
-    throw new Error(
-      "Snapshot tabs were created, but " + removalFailures.length +
-      " old window(s) could not be removed."
-    );
-  }
-
+  const newCounts = countEntries(snapshot.bookmarks);
   return {
-    windowsCreated: createdWindowIds.length,
-    tabsCreated: destinationTabIds.reduce((sum, tabs) => sum + tabs.length, 0),
-    oldWindowsRemoved: oldWindowIds.length
+    bookmarksCreated: newCounts.bookmarks,
+    foldersCreated: newCounts.folders,
+    bookmarksRemoved: oldCounts.bookmarks,
+    foldersRemoved: oldCounts.folders
   };
 }

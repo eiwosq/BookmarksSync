@@ -3,7 +3,7 @@
 }
 
 body {
-  width: 320px;
+  width: 340px;
   margin: 0;
   padding: 16px;
   color: #d8dee9;
@@ -42,6 +42,20 @@ button {
 button:disabled {
   opacity: 0.65;
   cursor: wait;
+}
+
+.setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  color: #d8dee9;
+  cursor: pointer;
+}
+
+.setting input {
+  margin: 3px 0 0;
+  accent-color: #98c379;
 }
 
 .hint {

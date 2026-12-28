@@ -22,9 +22,7 @@ try {
     )
 
     foreach ($registration in $registrations) {
-        if (-not (Test-Path $registration.Registry)) {
-            throw "Missing registry entry: $($registration.Registry)"
-        }
+        if (-not (Test-Path $registration.Registry)) { throw "Missing registry entry: $($registration.Registry)" }
         $manifestPath = (Get-Item -Path $registration.Registry).GetValue('')
         if (-not $manifestPath -or -not (Test-Path $manifestPath)) {
             throw "Native Messaging manifest was not found for $($registration.Registry)"
@@ -36,16 +34,12 @@ try {
         if ($manifest.PSObject.Properties.Name -contains 'args') {
             throw "Unsupported custom args property found in $manifestPath"
         }
-        if (-not (Test-Path $manifest.path)) {
-            throw "Launcher file not found: $($manifest.path)"
-        }
+        if (-not (Test-Path $manifest.path)) { throw "Launcher file not found: $($manifest.path)" }
         $allowList = $manifest.PSObject.Properties[$registration.Permission].Value
-        if (@($allowList).Count -ne 1) {
-            throw "Extension allow-list was not written correctly in $manifestPath"
-        }
+        if (@($allowList).Count -ne 1) { throw "Extension allow-list was not written correctly in $manifestPath" }
 
         $launcherOutput = & $manifest.path --version 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0 -or $launcherOutput -notmatch 'BookmarksSync 0\.2\.0') {
+        if ($LASTEXITCODE -ne 0 -or $launcherOutput -notmatch 'BookmarksSync 0\.3\.0') {
             throw "Launcher failed: $($manifest.path): $launcherOutput"
         }
     }
@@ -56,27 +50,17 @@ try {
     Set-Content -Path $snapshotPath -Value '{"test":true}' -NoNewline
 
     & $UninstallScript
-    if (-not (Test-Path $snapshotPath)) {
-        throw 'Uninstall removed the snapshot even though -RemoveData was not specified.'
-    }
+    if (-not (Test-Path $snapshotPath)) { throw 'Uninstall removed the snapshot even though -RemoveData was not specified.' }
     foreach ($registration in $registrations) {
-        if (Test-Path $registration.Registry) {
-            throw "Uninstall left a registry entry: $($registration.Registry)"
-        }
+        if (Test-Path $registration.Registry) { throw "Uninstall left a registry entry: $($registration.Registry)" }
     }
 
     & $UninstallScript -RemoveData
-    if (Test-Path $dataRoot) {
-        throw 'Uninstall -RemoveData did not remove saved data.'
-    }
-
+    if (Test-Path $dataRoot) { throw 'Uninstall -RemoveData did not remove saved data.' }
     Write-Host 'Windows installer integration test passed.'
 }
 finally {
-    # Always unregister test-owned host names and restore the real Local AppData path.
     try { & $UninstallScript -RemoveData -ErrorAction SilentlyContinue } catch { }
     $env:LOCALAPPDATA = $OriginalLocalAppData
-    if (Test-Path $TempRoot) {
-        Remove-Item -Path $TempRoot -Recurse -Force
-    }
+    if (Test-Path $TempRoot) { Remove-Item -Path $TempRoot -Recurse -Force }
 }

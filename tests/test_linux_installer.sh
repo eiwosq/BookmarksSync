@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd -- "$(dirname -- "$BASH_SOURCE")/.." && pwd)"
 TEMP_ROOT="$(mktemp -d)"
 trap 'rm -rf -- "$TEMP_ROOT"' EXIT
 HOME_DIR="$TEMP_ROOT/home"
@@ -32,7 +32,7 @@ expected = {
 for manifest_path, (role, permission_key) in expected.items():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["type"] == "stdio"
-    assert "args" not in manifest  # Native Messaging manifests do not support a custom args field.
+    assert "args" not in manifest
     assert manifest[permission_key]
     launcher = pathlib.Path(manifest["path"])
     assert launcher.is_file() and launcher.stat().st_mode & 0o111
@@ -43,13 +43,12 @@ for manifest_path, (role, permission_key) in expected.items():
     )
     assert f"--browser {expected_browser}" in launcher_text
     check = subprocess.run([str(launcher), "--version"], check=True, capture_output=True, text=True)
-    assert "BookmarksSync 0.2.0" in check.stdout
+    assert "BookmarksSync 0.3.0" in check.stdout
 
 host = base / "data/bookmarkssync/native_host.py"
 assert host.is_file()
 PY
 
-# The default uninstall must preserve the user's snapshot data.
 mkdir -p "$XDG_STATE_HOME/bookmarkssync"
 printf 'keep-me\n' > "$XDG_STATE_HOME/bookmarkssync/snapshot.json"
 "$ROOT/platforms/linux/uninstall.sh"

@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bookmarkssync.native_host import parse_host_arguments, serve
+from bookmarkssync.native_host import handle_request, parse_host_arguments, serve
+from bookmarkssync.protocol import MAX_MESSAGE_BYTES
 from bookmarkssync.storage import SnapshotStore
 from helpers import sample_snapshot
 
@@ -58,27 +59,27 @@ class NativeHostTests(unittest.TestCase):
 
     def test_manual_host_arguments_are_supported(self):
         args = parse_host_arguments(["--role", "destination", "--browser", "firefox"])
-        self.assertEqual(args.role, "destination")
+        self.assertEqual(args.browser, "firefox")
 
-    def test_source_writes_snapshot_and_destination_reads_it(self):
+    def test_source_writes_bookmarks_and_destination_reads_them(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SnapshotStore(Path(directory))
-            expected_snapshot = sample_snapshot()
-            write_request = {"protocolVersion": 1, "type": "snapshot.write", "snapshot": expected_snapshot}
+            expected = sample_snapshot()
+            write_request = {"protocolVersion": 2, "type": "snapshot.write", "snapshot": expected}
             source_output = io.BytesIO()
             self.assertEqual(serve("source", io.BytesIO(frame(write_request)), source_output, store), 0)
             self.assertTrue(decode_frames(source_output.getvalue())[0]["ok"])
 
-            read_request = {"protocolVersion": 1, "type": "snapshot.read"}
+            read_request = {"protocolVersion": 2, "type": "snapshot.read"}
             destination_output = io.BytesIO()
             self.assertEqual(serve("destination", io.BytesIO(frame(read_request)), destination_output, store), 0)
             response = decode_frames(destination_output.getvalue())[0]
             self.assertTrue(response["ok"])
-            self.assertEqual(response["snapshot"], expected_snapshot)
+            self.assertEqual(response["snapshot"], expected)
 
     def test_destination_write_is_denied(self):
         with tempfile.TemporaryDirectory() as directory:
-            request = {"protocolVersion": 1, "type": "snapshot.write", "snapshot": sample_snapshot()}
+            request = {"protocolVersion": 2, "type": "snapshot.write", "snapshot": sample_snapshot()}
             output = io.BytesIO()
             self.assertEqual(serve("destination", io.BytesIO(frame(request)), output, SnapshotStore(Path(directory))), 0)
             response = decode_frames(output.getvalue())[0]
@@ -87,14 +88,12 @@ class NativeHostTests(unittest.TestCase):
 
     def test_duplicate_json_keys_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
-            raw = b'{"protocolVersion":1,"protocolVersion":1,"type":"snapshot.read"}'
-            from bookmarkssync.native_host import handle_request
+            raw = b'{"protocolVersion":2,"protocolVersion":2,"type":"snapshot.read"}'
             response = handle_request(raw, "source", SnapshotStore(Path(directory)))
             self.assertFalse(response["ok"])
             self.assertIn("Duplicate JSON property", response["error"])
 
     def test_oversized_frame_is_rejected(self):
-        from bookmarkssync.protocol import MAX_MESSAGE_BYTES
         incoming = io.BytesIO(struct.pack("=I", MAX_MESSAGE_BYTES + 1))
         output = io.BytesIO()
         with tempfile.TemporaryDirectory() as directory:
@@ -105,15 +104,15 @@ class NativeHostTests(unittest.TestCase):
     def test_multiple_requests_in_one_connection(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SnapshotStore(Path(directory))
-            write_request = {"protocolVersion": 1, "type": "snapshot.write", "snapshot": sample_snapshot()}
-            read_request = {"protocolVersion": 1, "type": "snapshot.read"}
+            write_request = {"protocolVersion": 2, "type": "snapshot.write", "snapshot": sample_snapshot()}
+            read_request = {"protocolVersion": 2, "type": "snapshot.read"}
             incoming = io.BytesIO(frame(write_request) + frame(read_request))
             output = io.BytesIO()
             self.assertEqual(serve("source", incoming, output, store), 0)
             responses = decode_frames(output.getvalue())
             self.assertEqual(len(responses), 2)
             self.assertTrue(responses[0]["ok"])
-            self.assertFalse(responses[1]["ok"])  # source role must not read
+            self.assertFalse(responses[1]["ok"])
 
 
 if __name__ == "__main__":

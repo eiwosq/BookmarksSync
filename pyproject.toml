@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bookmarkssync-native-host"
-version = "0.2.0"
-description = "Local Native Messaging host for one-way browser tab replication"
+version = "0.3.0"
+description = "Local Native Messaging host for one-way Chrome Bookmarks Bar synchronization"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "BookmarksSync contributors" }]

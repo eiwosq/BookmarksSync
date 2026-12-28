@@ -2,33 +2,29 @@
 
 ## Product behavior
 
-Google Chrome is the only source of truth. Its extension publishes a complete tab snapshot to the local native host when the extension starts and whenever relevant Chrome tab/window state changes.
+Google Chrome is the only source of truth. Its extension publishes a snapshot of the built-in Bookmarks Bar to the local Native Messaging host. The snapshot is a recursive ordered tree of bookmark and folder entries.
 
-Firefox and one selected Chromium destination browser are read-only consumers. Their extensions request the latest snapshot when the browser starts, then replace their normal windows and tabs with the Chrome snapshot. Destination browsers never publish state and changes in a destination browser never flow back to Chrome.
+Firefox and one selected Chromium-based browser (Edge, Brave, or Chromium) are read-only consumers. Their extensions read the latest snapshot on demand or, if the user explicitly enables it, when the destination browser starts. The destination extension replaces only the children of that browser's built-in Bookmarks Bar.
 
-If Chrome changes while a destination browser is already running, that destination is not updated in the background. It receives the new snapshot on its next startup or after the user explicitly presses Synchronize tabs now in the extension popup.
+BookmarksSync does not synchronize open tabs, windows, browsing history, cookies, passwords, or browser sessions. It does not modify Other Bookmarks, mobile bookmarks, or other bookmark roots.
 
 ## Components
 
-- **Chrome source extension:** collects normal, non-private windows and supported tabs; sends snapshot.write to the source host.
-- **Destination extensions:** wait briefly for startup session restoration, send snapshot.read to a read-only destination host, then stage replacement windows/tabs.
-- **Native Messaging host:** validates requests, enforces role permissions, and reads/writes the snapshot.
+- **Chrome source extension:** reads the Bookmarks Bar using the bookmarks API and sends snapshot.write to the source host.
+- **Destination extensions:** read snapshot.read from a read-only host and reconcile the destination Bookmarks Bar.
+- **Native Messaging host:** validates requests, enforces source/destination permissions, and reads/writes the bookmark snapshot.
 - **Snapshot store:** atomically stores one JSON snapshot in the per-user application data directory.
-- **Platform installers:** copy the host files and register Native Messaging manifests using Windows registry entries or per-user Linux manifest directories.
-
-The browser extension code is shared TypeScript. The build creates separate manifests and packages for Chrome source, Firefox destination, and a Chromium destination.
+- **Platform installers:** install the host and register Native Messaging manifests using Windows registry entries or per-user Linux manifest directories.
 
 ## Least-privilege host registrations
-
-Three host names are used so a destination extension cannot claim to be the source in its JSON request:
 
 | Host name | Role | Allowed operation | Intended browser |
 |---|---|---|---|
 | io.github.eiwosq.bookmarkssync.source | source | snapshot.write only | Chrome |
 | io.github.eiwosq.bookmarkssync.destination.firefox | destination | snapshot.read only | Firefox |
-| io.github.eiwosq.bookmarkssync.destination.chromium | destination | snapshot.read only | Edge / other configured Chromium browser |
+| io.github.eiwosq.bookmarkssync.destination.chromium | destination | snapshot.read only | Edge / another selected Chromium browser |
 
-The browser enforces which extension IDs may launch each host through the Native Messaging manifest. A small platform launcher fixes the role and browser kind before starting Python; the host separately enforces which operation is allowed for that role.
+The browser enforces which extension IDs may launch each host through the Native Messaging manifest. A platform launcher fixes the role and browser kind before starting Python; the host separately enforces which operation is allowed for that role.
 
 ## Snapshot storage
 
@@ -39,21 +35,34 @@ Default locations:
 
 BOOKMARKSSYNC_DATA_DIR overrides the directory. Writes use a temporary file in the same directory, flush the file, and atomically replace snapshot.json. A process lock serializes access across concurrently launched host instances.
 
-The snapshot stores URLs and page titles from Chrome. It does not store cookies, passwords, browser history, page contents, or authentication state. Empty snapshots are rejected so an extension startup failure or a source session containing only internal pages cannot make a destination close all its tabs.
+The snapshot stores bookmark titles, URLs, the ordered nested folder structure, source browser identity, and timestamp. It does not store page contents, cookies, passwords, or browsing history.
 
-## Snapshot collection
+## Snapshot schema
 
-The Chrome source extension queries normal windows with populated tabs. It excludes incognito/private windows and unsupported browser-internal URL schemes. It retains source window order, tab order, pinned state, active tabs, focus state, titles, and last-accessed timestamps when available.
+Protocol version 2 contains:
 
-Relevant Chrome events schedule a debounced snapshot write. A burst of tab events is collapsed into a complete latest snapshot. The native host uses the last valid snapshot when collection or validation fails.
+- protocolVersion: 2.
+- source: chrome.
+- generatedAt: timezone-aware ISO 8601 timestamp.
+- bookmarks: ordered array of bookmark or folder entries.
+
+Bookmark entries contain type, title, and URL. Folder entries contain type, title, and an ordered children array. Browser-specific bookmark IDs are omitted because IDs are local to each profile and are not portable.
+
+The tree is bounded to 20,000 entries, 64 levels of nesting, and 900 KiB. Only http, https, ftp, file, mailto, and tel URLs are accepted. URLs containing credentials and active/script/browser-internal schemes are rejected.
+
+## Source collection
+
+The Chrome source extension locates the built-in Bookmarks Bar by its folder type, with a fallback for the standard Chromium bookmark root layout. It reads only that folder and its descendants. Other bookmark roots are not traversed into the snapshot.
+
+Bookmark API create, remove, change, move, reorder, and import-ended events schedule a debounced complete snapshot publication. A manual popup action can publish immediately.
 
 ## Destination reconciliation
 
-A destination extension reads and validates the full snapshot before modifying the browser. It records existing normal, non-private windows, creates new windows and tabs from the source snapshot, restores pinned/active/focused state, and removes the previous normal windows only after all replacement tabs were created.
+The destination extension validates the entire snapshot before mutation. It reads and records the current Bookmarks Bar tree in extension-local storage, then removes the existing children and recreates the ordered source tree. Only the destination Bookmarks Bar's children are modified; its built-in root node is preserved.
 
-If staging fails, newly created windows are removed and old windows remain. Incognito/private windows are not selected or closed. The extension does not continuously synchronize a running destination browser.
+If an API operation fails, the extension removes the partially written tree and recreates the saved destination tree. The backup is retained if rollback itself fails. A backup left by an interrupted process is restored before a later synchronization. This is a best-effort transactional strategy over browser bookmark APIs, which do not provide a multi-operation transaction.
 
-The browser APIs do not expose a universal session-restoration-complete event. The startup handler uses a bounded grace period and stable window/tab sampling before reading the snapshot. A toolbar popup provides a manual synchronization action that skips the startup wait.
+Manual synchronization always requires confirmation. Automatic synchronization at destination browser startup is disabled by default and must be explicitly enabled in the extension popup. Source updates are published automatically, but a running destination browser receives changes only when the user synchronizes or at its next startup with automatic synchronization enabled.
 
 ## Platform strategy
 

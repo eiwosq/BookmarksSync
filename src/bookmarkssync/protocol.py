@@ -1,23 +1,23 @@
-"""Validation and authorization for the Native Messaging protocol."""
+"""Validation and authorization for the bookmark Native Messaging protocol."""
 
 from __future__ import annotations
 
 from datetime import datetime
-import math
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_MESSAGE_BYTES = 900 * 1024
-MAX_WINDOWS = 128
-MAX_TABS = 10_000
+MAX_BOOKMARKS = 20_000
+MAX_BOOKMARK_DEPTH = 64
 MAX_URL_LENGTH = 8_192
 MAX_TITLE_LENGTH = 4_096
 Role = Literal["source", "destination"]
+_ALLOWED_SCHEMES = {"http", "https", "ftp", "file", "mailto", "tel"}
 
 
 class ProtocolError(ValueError):
-    """A request or snapshot does not satisfy the protocol contract."""
+    """A request or bookmark snapshot does not satisfy the protocol contract."""
 
 
 class AuthorizationError(ProtocolError):
@@ -30,21 +30,13 @@ def _require_object(value: Any, name: str) -> dict[str, Any]:
     return value
 
 
-def _require_int(value: Any, name: str, *, minimum: int = 0) -> int:
-    # bool is a subclass of int in Python, but is not a valid numeric ID/index.
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        raise ProtocolError(f"{name} must be an integer >= {minimum}")
-    return value
-
-
-def _require_bool(value: Any, name: str) -> bool:
-    if not isinstance(value, bool):
-        raise ProtocolError(f"{name} must be a boolean")
-    return value
-
-
 def _require_string(
-    value: Any, name: str, *, maximum: int, allow_empty: bool = False, allow_control: bool = False
+    value: Any,
+    name: str,
+    *,
+    maximum: int,
+    allow_empty: bool = False,
+    allow_control: bool = False,
 ) -> str:
     if not isinstance(value, str):
         raise ProtocolError(f"{name} must be a string")
@@ -58,23 +50,23 @@ def _require_string(
 
 
 def _validate_url(value: Any) -> str:
-    url = _require_string(value, "tab.url", maximum=MAX_URL_LENGTH)
+    url = _require_string(value, "bookmark.url", maximum=MAX_URL_LENGTH)
     try:
         parsed = urlsplit(url)
     except ValueError as exc:
-        raise ProtocolError("tab.url is malformed") from exc
+        raise ProtocolError("bookmark.url is malformed") from exc
 
-    if parsed.scheme not in {"http", "https", "file"}:
-        raise ProtocolError("tab.url must use http, https, or file scheme")
-    if parsed.scheme in {"http", "https"} and not parsed.hostname:
-        raise ProtocolError("tab.url must contain a hostname")
+    if parsed.scheme.lower() not in _ALLOWED_SCHEMES:
+        raise ProtocolError("bookmark.url uses a blocked URL scheme")
     if parsed.username is not None or parsed.password is not None:
-        raise ProtocolError("tab.url must not contain embedded credentials")
+        raise ProtocolError("bookmark.url must not contain embedded credentials")
+    if parsed.scheme.lower() in {"http", "https", "ftp"} and not parsed.hostname:
+        raise ProtocolError("web bookmark URLs must contain a hostname")
     return url
 
 
 def validate_snapshot(value: Any) -> dict[str, Any]:
-    """Validate and normalize a complete Chrome tab snapshot."""
+    """Validate and normalize a complete Chrome Bookmarks Bar snapshot."""
     snapshot = _require_object(value, "snapshot")
     if snapshot.get("protocolVersion") != PROTOCOL_VERSION:
         raise ProtocolError("Unsupported snapshot protocolVersion")
@@ -91,98 +83,51 @@ def validate_snapshot(value: Any) -> dict[str, Any]:
     if parsed_date.tzinfo is None:
         raise ProtocolError("snapshot.generatedAt must include a timezone")
 
-    raw_windows = snapshot.get("windows")
-    if not isinstance(raw_windows, list) or len(raw_windows) > MAX_WINDOWS:
-        raise ProtocolError(f"snapshot.windows must be an array of at most {MAX_WINDOWS} items")
-    if not raw_windows:
-        raise ProtocolError("snapshot must contain at least one window")
+    raw_bookmarks = snapshot.get("bookmarks")
+    if not isinstance(raw_bookmarks, list):
+        raise ProtocolError("snapshot.bookmarks must be an array")
 
-    windows: list[dict[str, Any]] = []
-    seen_window_ids: set[int] = set()
-    seen_tab_ids: set[str] = set()
-    total_tabs = 0
+    total = 0
 
-    for expected_window_index, raw_window in enumerate(raw_windows):
-        window = _require_object(raw_window, "window")
-        window_id = _require_int(window.get("sourceWindowId"), "window.sourceWindowId")
-        if window_id in seen_window_ids:
-            raise ProtocolError("window.sourceWindowId values must be unique")
-        seen_window_ids.add(window_id)
+    def visit(raw: Any, depth: int) -> dict[str, Any]:
+        nonlocal total
+        entry = _require_object(raw, "bookmark")
+        if depth > MAX_BOOKMARK_DEPTH:
+            raise ProtocolError("bookmark folders are nested too deeply")
+        total += 1
+        if total > MAX_BOOKMARKS:
+            raise ProtocolError(f"snapshot may contain at most {MAX_BOOKMARKS} entries")
 
-        window_index = _require_int(window.get("index"), "window.index")
-        if window_index != expected_window_index:
-            raise ProtocolError("window.index values must be contiguous and ordered")
-        focused = _require_bool(window.get("focused"), "window.focused")
-        raw_tabs = window.get("tabs")
-        if not isinstance(raw_tabs, list):
-            raise ProtocolError("window.tabs must be an array")
-
-        tabs: list[dict[str, Any]] = []
-        active_count = 0
-        for raw_tab in raw_tabs:
-            tab = _require_object(raw_tab, "tab")
-            tab_id = _require_string(tab.get("id"), "tab.id", maximum=128)
-            if tab_id in seen_tab_ids:
-                raise ProtocolError("tab.id values must be unique")
-            seen_tab_ids.add(tab_id)
-
-            tab_index = _require_int(tab.get("index"), "tab.index")
-            if tabs and tab_index <= tabs[-1]["index"]:
-                raise ProtocolError("tab.index values must be strictly increasing")
-            tab_window_id = _require_int(tab.get("windowId"), "tab.windowId")
-            tab_window_index = _require_int(tab.get("windowIndex"), "tab.windowIndex")
-            if tab_window_id != window_id or tab_window_index != window_index:
-                raise ProtocolError("tab window references do not match their containing window")
-
-            title = _require_string(
-                tab.get("title"), "tab.title", maximum=MAX_TITLE_LENGTH,
-                allow_empty=True, allow_control=True
-            )
-            url = _validate_url(tab.get("url"))
-            pinned = _require_bool(tab.get("pinned"), "tab.pinned")
-            active = _require_bool(tab.get("active"), "tab.active")
-            active_count += int(active)
-
-            normalized_tab: dict[str, Any] = {
-                "id": tab_id,
-                "url": url,
+        title = _require_string(
+            entry.get("title"),
+            "bookmark.title",
+            maximum=MAX_TITLE_LENGTH,
+            allow_empty=True,
+            allow_control=True,
+        )
+        entry_type = entry.get("type")
+        if entry_type == "bookmark":
+            return {
+                "type": "bookmark",
                 "title": title,
-                "index": tab_index,
-                "windowId": tab_window_id,
-                "windowIndex": tab_window_index,
-                "pinned": pinned,
-                "active": active,
+                "url": _validate_url(entry.get("url")),
             }
-            last_accessed = tab.get("lastAccessed")
-            if last_accessed is not None:
-                if (isinstance(last_accessed, bool) or not isinstance(last_accessed, (int, float))
-                        or not math.isfinite(last_accessed)):
-                    raise ProtocolError("tab.lastAccessed must be a finite number")
-                normalized_tab["lastAccessed"] = last_accessed
-            tabs.append(normalized_tab)
-            total_tabs += 1
-            if total_tabs > MAX_TABS:
-                raise ProtocolError(f"snapshot may contain at most {MAX_TABS} tabs")
-
-        if active_count > 1:
-            raise ProtocolError("a window may contain at most one active tab")
-        windows.append({
-            "sourceWindowId": window_id,
-            "index": window_index,
-            "focused": focused,
-            "tabs": tabs,
-        })
-
-    if total_tabs == 0:
-        raise ProtocolError("snapshot must contain at least one replicable tab")
-    if sum(1 for window in windows if window["focused"]) > 1:
-        raise ProtocolError("at most one window may be focused")
+        if entry_type == "folder":
+            children = entry.get("children")
+            if not isinstance(children, list):
+                raise ProtocolError("folder.children must be an array")
+            return {
+                "type": "folder",
+                "title": title,
+                "children": [visit(child, depth + 1) for child in children],
+            }
+        raise ProtocolError("bookmark.type must be 'bookmark' or 'folder'")
 
     return {
         "protocolVersion": PROTOCOL_VERSION,
         "source": "chrome",
         "generatedAt": generated_at,
-        "windows": windows,
+        "bookmarks": [visit(entry, 0) for entry in raw_bookmarks],
     }
 
 

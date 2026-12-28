@@ -3,211 +3,247 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const sampleSnapshot = () => ({
-  protocolVersion: 1,
+  protocolVersion: 2,
   source: "chrome",
   generatedAt: new Date().toISOString(),
-  windows: [
+  bookmarks: [
     {
-      sourceWindowId: 10,
-      index: 0,
-      focused: true,
-      tabs: [
+      type: "folder",
+      title: "Development",
+      children: [
+        { type: "bookmark", title: "Example", url: "https://example.com/" },
         {
-          id: "101",
-          url: "https://example.com/",
-          title: "Example",
-          index: 0,
-          windowId: 10,
-          windowIndex: 0,
-          pinned: true,
-          active: false
-        },
-        {
-          id: "102",
-          url: "https://openai.com/",
-          title: "OpenAI",
-          index: 1,
-          windowId: 10,
-          windowIndex: 0,
-          pinned: false,
-          active: true
+          type: "folder",
+          title: "References",
+          children: [
+            { type: "bookmark", title: "OpenAI", url: "https://openai.com/" }
+          ]
         }
       ]
-    }
+    },
+    { type: "bookmark", title: "Mail", url: "mailto:user@example.com" }
   ]
 });
 
-test("the build emits the correct browser-specific background manifests", async () => {
+function createBookmarkApi(initialRoots, options = {}) {
+  let roots = structuredClone(initialRoots);
+  let nextId = 100;
+  const storageData = {};
+
+  function findNode(node, id) {
+    if (node.id === id) return node;
+    for (const child of node.children ?? []) {
+      const found = findNode(child, id);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  function findParent(node, id) {
+    for (let index = 0; index < (node.children ?? []).length; index += 1) {
+      if (node.children[index].id === id) return { parent: node, index };
+      const found = findParent(node.children[index], id);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  const bookmarks = {
+    getTree: async () => structuredClone(roots),
+    getChildren: async (id) => {
+      const node = findNode(roots[0], id);
+      if (!node) throw new Error("missing parent");
+      return structuredClone(node.children ?? []);
+    },
+    removeTree: async (id) => {
+      const found = findParent(roots[0], id);
+      if (!found) throw new Error("missing bookmark");
+      found.parent.children.splice(found.index, 1);
+    },
+    create: async (details) => {
+      if (options.failCreateTitle === details.title && !options.failureUsed) {
+        options.failureUsed = true;
+        throw new Error("simulated create failure");
+      }
+      const parent = findNode(roots[0], details.parentId);
+      if (!parent) throw new Error("missing parent");
+      const node = details.url === undefined
+        ? { id: String(nextId++), title: details.title, children: [] }
+        : { id: String(nextId++), title: details.title, url: details.url };
+      const index = details.index ?? parent.children.length;
+      parent.children.splice(index, 0, node);
+      return structuredClone(node);
+    }
+  };
+
+  return {
+    api: {
+      bookmarks,
+      storage: {
+        local: {
+          get: async (key) => ({ [key]: storageData[key] }),
+          set: async (values) => Object.assign(storageData, values),
+          remove: async (key) => { delete storageData[key]; }
+        }
+      }
+    },
+    getRoots: () => structuredClone(roots)
+  };
+}
+
+function initialRoots() {
+  return [{
+    id: "0",
+    title: "",
+    children: [
+      {
+        id: "1",
+        title: "Bookmarks bar",
+        folderType: "bookmarks-bar",
+        children: [
+          { id: "10", title: "Old item", url: "https://old.example/" },
+          {
+            id: "11",
+            title: "Old folder",
+            children: [{ id: "12", title: "Nested old", url: "https://nested-old.example/" }]
+          }
+        ]
+      },
+      {
+        id: "2",
+        title: "Other bookmarks",
+        folderType: "other",
+        children: [{ id: "20", title: "Keep outside toolbar", url: "https://keep.example/" }]
+      }
+    ]
+  }];
+}
+
+function withoutIds(entries) {
+  return entries.map((entry) => entry.url === undefined
+    ? { type: "folder", title: entry.title, children: withoutIds(entry.children ?? []) }
+    : { type: "bookmark", title: entry.title, url: entry.url });
+}
+
+test("build emits bookmark-only permissions for Chrome and Edge", async () => {
   const root = "../apps/extension/dist/";
-  const chromeManifest = JSON.parse(await readFile(
+  const source = JSON.parse(await readFile(
     new URL(root + "chrome-source/manifest.json", import.meta.url), "utf8"
   ));
-  const firefoxManifest = JSON.parse(await readFile(
-    new URL(root + "firefox-destination/manifest.json", import.meta.url), "utf8"
-  ));
-  const chromiumManifest = JSON.parse(await readFile(
+  const destination = JSON.parse(await readFile(
     new URL(root + "chromium-destination/manifest.json", import.meta.url), "utf8"
   ));
+  const firefox = JSON.parse(await readFile(
+    new URL(root + "firefox-destination/manifest.json", import.meta.url), "utf8"
+  ));
 
-  assert.equal(chromeManifest.manifest_version, 3);
-  assert.equal(typeof chromeManifest.background.service_worker, "string");
-  assert.equal(firefoxManifest.manifest_version, 3);
-  assert.ok(Array.isArray(firefoxManifest.background.scripts));
-  assert.equal(firefoxManifest.background.service_worker, undefined);
-  assert.equal(chromiumManifest.manifest_version, 3);
-  assert.equal(typeof chromiumManifest.background.service_worker, "string");
-
-  for (const manifest of [chromeManifest, firefoxManifest, chromiumManifest]) {
-    assert.ok(manifest.permissions.includes("tabs"));
+  for (const manifest of [source, destination, firefox]) {
+    assert.ok(manifest.permissions.includes("bookmarks"));
     assert.ok(manifest.permissions.includes("nativeMessaging"));
+    assert.ok(!manifest.permissions.includes("tabs"));
   }
+  assert.ok(destination.permissions.includes("storage"));
+  assert.equal(destination.background.service_worker, "destination/service-worker.js");
 });
 
-test("Chrome collector omits browser-internal, private, and empty windows", async () => {
+test("Chrome collector captures only the Bookmarks Bar and retains nested folders and order", async () => {
   globalThis.chrome = {
-    windows: {
-      getAll: async () => [
-        {
-          id: 10,
-          type: "normal",
-          focused: true,
-          incognito: false,
-          tabs: [
-            { id: 101, index: 0, url: "https://example.com/", title: "Example", active: true },
-            { id: 102, index: 1, url: "chrome://settings/", title: "Settings", active: false },
-            { id: 103, index: 2, url: "file:///tmp/report.pdf", title: "Report", active: false }
-          ]
-        },
-        {
-          id: 11,
-          type: "normal",
-          focused: false,
-          incognito: false,
-          tabs: [{ id: 111, index: 0, url: "about:blank", title: "Blank", active: true }]
-        },
-        {
-          id: 12,
-          type: "normal",
-          focused: false,
-          incognito: true,
-          tabs: [{ id: 121, index: 0, url: "https://private.example/", title: "Private", active: true }]
-        }
-      ]
+    bookmarks: {
+      getTree: async () => [{
+        id: "0",
+        children: [
+          {
+            id: "1",
+            title: "Bookmarks bar",
+            folderType: "bookmarks-bar",
+            children: [
+              { id: "10", title: "Docs", url: "https://docs.example/" },
+              {
+                id: "11",
+                title: "Development",
+                children: [
+                  { id: "12", title: "OpenAI", url: "https://openai.com/" }
+                ]
+              }
+            ]
+          },
+          {
+            id: "2",
+            title: "Other bookmarks",
+            folderType: "other",
+            children: [{ id: "20", title: "Must not copy", url: "https://other.example/" }]
+          }
+        ]
+      }]
     }
   };
 
   const { collectSnapshot } = await import("../apps/extension/dist/chrome-source/source/collect-snapshot.js");
   const snapshot = await collectSnapshot(globalThis.chrome);
 
-  assert.equal(snapshot.windows.length, 1);
-  assert.equal(snapshot.windows[0].sourceWindowId, 10);
-  assert.deepEqual(snapshot.windows[0].tabs.map((tab) => tab.url), [
-    "https://example.com/",
-    "file:///tmp/report.pdf"
-  ]);
-  assert.equal(snapshot.windows[0].focused, true);
+  assert.equal(snapshot.bookmarks.length, 2);
+  assert.equal(snapshot.bookmarks[0].title, "Docs");
+  assert.equal(snapshot.bookmarks[1].type, "folder");
+  assert.equal(snapshot.bookmarks[1].children[0].title, "OpenAI");
+  assert.equal(JSON.stringify(snapshot).includes("Must not copy"), false);
 });
 
-test("Chrome collector refuses to overwrite the last snapshot with an empty state", async () => {
+test("an actually empty Chrome Bookmarks Bar can be published as an empty tree", async () => {
   globalThis.chrome = {
-    windows: {
-      getAll: async () => [{
-        id: 10,
-        type: "normal",
-        focused: true,
-        incognito: false,
-        tabs: [{ id: 101, index: 0, url: "chrome://settings/", title: "Settings", active: true }]
+    bookmarks: {
+      getTree: async () => [{
+        id: "0",
+        children: [{
+          id: "1",
+          title: "Bookmarks bar",
+          folderType: "bookmarks-bar",
+          children: []
+        }]
       }]
     }
   };
 
   const { collectSnapshot } = await import("../apps/extension/dist/chrome-source/source/collect-snapshot.js");
-  await assert.rejects(
-    () => collectSnapshot(globalThis.chrome),
-    /between 1 and 128 windows|no replicable tabs/i
-  );
+  const snapshot = await collectSnapshot(globalThis.chrome);
+  assert.deepEqual(snapshot.bookmarks, []);
 });
 
-test("destination stages every source window before removing old normal windows", async () => {
-  const calls = [];
-  let nextWindowId = 50;
-  let nextTabId = 500;
-  const newWindowTabs = new Map();
-
-  const api = {
-    windows: {
-      getAll: async () => [
-        { id: 1, type: "normal", incognito: false },
-        { id: 2, type: "normal", incognito: false },
-        { id: 3, type: "normal", incognito: true }
-      ],
-      create: async () => {
-        const id = nextWindowId++;
-        const initialTab = { id: nextTabId++, windowId: id, index: 0 };
-        newWindowTabs.set(id, [initialTab]);
-        calls.push(["create-window", id]);
-        return { id };
-      },
-      update: async (id, properties) => {
-        calls.push(["focus-window", id, properties]);
-        return { id };
-      },
-      remove: async (id) => {
-        calls.push(["remove-window", id]);
-      }
-    },
-    tabs: {
-      query: async ({ windowId }) => newWindowTabs.get(windowId) ?? [],
-      update: async (id, properties) => {
-        calls.push(["update-tab", id, properties]);
-        return { id, ...properties };
-      },
-      create: async (properties) => {
-        const tab = { id: nextTabId++, ...properties };
-        newWindowTabs.get(properties.windowId).push(tab);
-        calls.push(["create-tab", tab.id, properties]);
-        return tab;
-      }
-    }
-  };
-
+test("destination replaces only its Bookmarks Bar and preserves Other Bookmarks", async () => {
+  const fixture = createBookmarkApi(initialRoots());
   const { replaceWithSnapshot } = await import("../apps/extension/dist/chromium-destination/destination/reconcile.js");
-  const result = await replaceWithSnapshot(sampleSnapshot(), api);
+  const result = await replaceWithSnapshot(sampleSnapshot(), fixture.api);
+  const roots = fixture.getRoots();
+  const toolbar = roots[0].children[0];
+  const other = roots[0].children[1];
 
   assert.deepEqual(result, {
-    windowsCreated: 1,
-    tabsCreated: 2,
-    oldWindowsRemoved: 2
+    bookmarksCreated: 3,
+    foldersCreated: 2,
+    bookmarksRemoved: 2,
+    foldersRemoved: 1
   });
-  const firstRemoval = calls.findIndex((call) => call[0] === "remove-window");
-  const lastStagedTab = calls.findLastIndex((call) => call[0] === "create-tab" || call[0] === "update-tab");
-  assert.ok(firstRemoval > lastStagedTab);
-  assert.deepEqual(
-    calls.filter((call) => call[0] === "remove-window").map((call) => call[1]),
-    [1, 2]
-  );
+  assert.deepEqual(withoutIds(toolbar.children), sampleSnapshot().bookmarks);
+  assert.deepEqual(other.children, [
+    { id: "20", title: "Keep outside toolbar", url: "https://keep.example/" }
+  ]);
 });
 
-test("destination preserves old windows and rolls back staged windows if creating a tab fails", async () => {
-  const removed = [];
-  const api = {
-    windows: {
-      getAll: async () => [{ id: 1, type: "normal", incognito: false }],
-      create: async () => ({ id: 50 }),
-      remove: async (id) => { removed.push(id); },
-      update: async () => ({ id: 50 })
-    },
-    tabs: {
-      query: async () => [{ id: 501, windowId: 50, index: 0 }],
-      update: async () => ({ id: 501 }),
-      create: async () => { throw new Error("simulated tab creation failure"); }
-    }
-  };
-
+test("destination rolls back the previous Bookmarks Bar when applying a bookmark fails", async () => {
+  const fixture = createBookmarkApi(initialRoots(), { failCreateTitle: "OpenAI" });
   const { replaceWithSnapshot } = await import("../apps/extension/dist/chromium-destination/destination/reconcile.js");
+
   await assert.rejects(
-    () => replaceWithSnapshot(sampleSnapshot(), api),
-    /old tabs were preserved/
+    () => replaceWithSnapshot(sampleSnapshot(), fixture.api),
+    /previous Edge Bookmarks Bar was restored/
   );
-  assert.deepEqual(removed, [50]);
+
+  const roots = fixture.getRoots();
+  assert.deepEqual(withoutIds(roots[0].children[0].children), [
+    { type: "bookmark", title: "Old item", url: "https://old.example/" },
+    {
+      type: "folder",
+      title: "Old folder",
+      children: [{ type: "bookmark", title: "Nested old", url: "https://nested-old.example/" }]
+    }
+  ]);
 });

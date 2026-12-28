@@ -4,38 +4,82 @@
 
 - Windows 10 or newer.
 - Python 3.11 or newer.
-- The browser extensions and their final extension IDs (when ready).
+- Node.js 20+ and npm to build the extensions.
+- Google Chrome and Microsoft Edge (or another supported Chromium destination).
 
-## Install
+## Build
 
-Run PowerShell from the repository root or specify the script path:
+From the repository root:
 
-~~~powershell
-.\platforms\windows\install.ps1 -ChromeSourceExtensionId '<32-character Chrome extension ID>' -FirefoxDestinationExtensionId 'bookmarkssync@eiwosq.github.io' -ChromiumBrowser 'Edge' -ChromiumDestinationExtensionId '<32-character Chromium extension ID>'
-~~~
+```powershell
+npm install
+npm run test:extensions
+```
 
-The Firefox extension ID defaults to the value already reserved in the scaffold. Supply the actual ID if it changes. The Chrome and selected Chromium browser IDs must be 32 lowercase letters from a through p. ChromiumBrowser accepts Edge, Brave, or Chromium and defaults to Edge.
+Generated directories:
+- apps/extension/dist/chrome-source
+- apps/extension/dist/chromium-destination
 
-The installer copies the host package to %LOCALAPPDATA%\Programs\BookmarksSync, creates one small .bat launcher per host role, writes valid Native Messaging manifests without a UTF-8 BOM, and registers them under the current user's browser registry keys. The launchers provide fixed role arguments and forward the arguments supplied by Chrome or Firefox. It does not require administrator privileges.
+## Load the extensions
 
-If the Chrome or Chromium extension IDs are not known yet, omit them. Host files are staged, but those registrations are skipped with a warning. Firefox uses the reserved scaffold ID by default; pass an empty FirefoxDestinationExtensionId to skip that registration until the Firefox extension is ready. Re-run the installer after the extensions are installed.
+**Chrome**
+1. Open chrome://extensions.
+2. Enable Developer mode.
+3. Select Load unpacked.
+4. Choose apps/extension/dist/chrome-source.
+5. Copy the extension ID.
 
-## Verify
+**Edge**
+1. Open edge://extensions.
+2. Enable Developer mode.
+3. Select Load unpacked.
+4. Choose apps/extension/dist/chromium-destination.
+5. Copy the extension ID.
 
-~~~powershell
-python "$env:LOCALAPPDATA\Programs\BookmarksSync\native_host.py" --version
-~~~
+## Install Native Messaging Host
 
-The browser-to-host end-to-end check requires the extensions, which are not implemented yet. The host protocol and storage are covered by the repository unit tests described in development.md. GitHub Actions also runs the Windows installer integration test on a Windows runner.
+Run from PowerShell in the repository root:
+
+```powershell
+.\platforms\windows\install.ps1 `
+  -ChromeSourceExtensionId '<Chrome extension ID>' `
+  -FirefoxDestinationExtensionId '' `
+  -ChromiumBrowser 'Edge' `
+  -ChromiumDestinationExtensionId '<Edge extension ID>'
+```
+
+The installer copies the Python host to %LOCALAPPDATA%\Programs\BookmarksSync, creates role-specific launchers, writes Native Messaging manifests, and registers them under the current user's Chrome and Edge registry keys. Administrator privileges are not required.
+
+Restart Chrome and Edge after installation.
+
+## First synchronization
+
+1. Keep the desired source bookmarks in Chrome's built-in Bookmarks Bar.
+2. Open the BookmarksSync popup in Chrome and select **Publish Chrome bookmarks now**. Publication also happens automatically after bookmark changes.
+3. Open the BookmarksSync popup in Edge.
+4. Select **Synchronize bookmarks now** and confirm the replacement.
+5. Verify the Edge Bookmarks Bar.
+
+Only the contents of the built-in Bookmarks Bar are replaced. Other Favorites / Other Bookmarks and all open tabs remain unchanged. The destination extension stores a backup before mutation and attempts rollback if writing fails.
+
+Automatic synchronization at Edge startup is optional, off by default, and requires explicit confirmation in the popup. Changes published while Edge is already open are applied on manual synchronization or the next startup.
+
+The bar's visibility is a separate browser preference. Use Ctrl+Shift+B to show or hide it.
+
+## Upgrade from BookmarksSync 0.2
+
+The previous 0.2 extension synchronized open tabs and could replace normal destination windows. Remove the old BookmarksSync extension from Chrome and Edge before loading this build. Then rebuild and load the bookmark-only packages, copy their IDs again, and rerun the installer.
+
+The new Native Messaging protocol is version 2. The old tab snapshot is not interpreted as bookmark data. Loading the new Chrome source extension publishes a fresh bookmark snapshot.
 
 ## Uninstall
 
-~~~powershell
+```powershell
 .\platforms\windows\uninstall.ps1
-~~~
+```
 
-The uninstall script removes BookmarksSync Native Messaging registrations and installed program files, but preserves the saved snapshot. To remove the saved snapshot as well:
+The default uninstall preserves the saved snapshot. To remove it too:
 
-~~~powershell
+```powershell
 .\platforms\windows\uninstall.ps1 -RemoveData
-~~~
+```

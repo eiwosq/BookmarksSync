@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "BookmarksSync — Firefox Destination",
-  "version": "0.2.0",
-  "description": "Replaces normal Firefox windows with the latest Chrome snapshot at startup.",
+  "version": "0.3.0",
+  "description": "Synchronizes the Chrome Bookmarks Bar to Firefox on demand or at startup.",
   "permissions": [
-    "tabs",
-    "nativeMessaging"
+    "bookmarks",
+    "nativeMessaging",
+    "storage"
   ],
   "background": {
     "scripts": [

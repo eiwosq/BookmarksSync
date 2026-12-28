@@ -1,108 +1,53 @@
 import { getBrowserApi } from "../shared/browser-api.js";
 import {
-  MAX_TABS,
-  MAX_URL_LENGTH,
-  MAX_TITLE_LENGTH,
   PROTOCOL_VERSION,
   validateSnapshot,
-  type BrowserSnapshot,
-  type TabSnapshot,
-  type WindowSnapshot
+  type BookmarkEntry,
+  type BookmarkSnapshot
 } from "../shared/protocol.js";
 
-function isReplicableUrl(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_URL_LENGTH) {
-    return false;
+type BookmarkNodeWithFolderType = chrome.bookmarks.BookmarkTreeNode & {
+  folderType?: string;
+};
+
+/** Find Chrome's built-in Bookmarks Bar without relying on its localized title. */
+export function findBookmarksBar(
+  roots: chrome.bookmarks.BookmarkTreeNode[]
+): chrome.bookmarks.BookmarkTreeNode {
+  const children = roots[0]?.children ?? [];
+  const toolbar = children.find(
+    (node) => (node as BookmarkNodeWithFolderType).folderType === "bookmarks-bar"
+  ) ?? children.find((node) => node.id === "1") ?? children[0];
+
+  if (!toolbar || toolbar.url !== undefined) {
+    throw new Error("Could not identify Chrome's built-in Bookmarks Bar folder.");
   }
-  try {
-    const parsed = new URL(value);
-    if (!["http:", "https:", "file:"].includes(parsed.protocol)) return false;
-    return parsed.username.length === 0 && parsed.password.length === 0;
-  } catch {
-    return false;
-  }
+  return toolbar;
 }
 
-function truncateTitle(value: string): string {
-  return Array.from(value).slice(0, MAX_TITLE_LENGTH).join("");
+function collectEntry(node: chrome.bookmarks.BookmarkTreeNode, depth: number): BookmarkEntry {
+  if (depth > 64) throw new Error("The Chrome bookmark tree is nested too deeply.");
+  if (typeof node.url === "string") {
+    return { type: "bookmark", title: node.title ?? "", url: node.url };
+  }
+  return {
+    type: "folder",
+    title: node.title ?? "",
+    children: (node.children ?? []).map((child) => collectEntry(child, depth + 1))
+  };
 }
 
-/**
- * Collect a complete snapshot of normal Chrome windows.
- *
- * Browser-internal pages are intentionally omitted. Empty windows are omitted
- * too, but an entirely empty/unsupported state is rejected by validation so
- * the last valid snapshot in the native host is never overwritten accidentally.
- */
+/** Capture only the Chrome Bookmarks Bar, including its nested folders. */
 export async function collectSnapshot(
   api: typeof chrome = getBrowserApi()
-): Promise<BrowserSnapshot> {
-  const browserWindows = await api.windows.getAll({
-    populate: true,
-    windowTypes: ["normal"]
-  });
-
-  const windows: WindowSnapshot[] = [];
-  let totalTabs = 0;
-
-  for (const sourceWindow of browserWindows) {
-    if (sourceWindow.id === undefined || sourceWindow.id < 0 || sourceWindow.incognito) {
-      continue;
-    }
-
-    const sourceTabs = [...(sourceWindow.tabs ?? [])]
-      .sort((left, right) => (left.index ?? 0) - (right.index ?? 0));
-
-    const tabs: TabSnapshot[] = [];
-    for (const sourceTab of sourceTabs) {
-      const url = sourceTab.url ?? sourceTab.pendingUrl;
-      if (sourceTab.id === undefined || sourceTab.id < 0 || !isReplicableUrl(url)) {
-        continue;
-      }
-
-      const tab: TabSnapshot = {
-        id: String(sourceTab.id),
-        url,
-        title: truncateTitle(sourceTab.title ?? url),
-        index: sourceTab.index ?? tabs.length,
-        windowId: sourceWindow.id,
-        windowIndex: windows.length,
-        pinned: sourceTab.pinned ?? false,
-        active: sourceTab.active ?? false
-      };
-
-      if (typeof sourceTab.lastAccessed === "number" &&
-          Number.isFinite(sourceTab.lastAccessed)) {
-        tab.lastAccessed = sourceTab.lastAccessed;
-      }
-
-      tabs.push(tab);
-      totalTabs += 1;
-      if (totalTabs > MAX_TABS) {
-        throw new Error("Chrome currently has more than 10,000 replicable tabs; snapshot was not updated.");
-      }
-    }
-
-    if (tabs.length > 0) {
-      windows.push({
-        sourceWindowId: sourceWindow.id,
-        index: windows.length,
-        focused: sourceWindow.focused ?? false,
-        tabs
-      });
-    }
-  }
-
-  // If the focused Chrome window contains only excluded internal pages, use
-  // the first replicable window as the focus fallback.
-  if (windows.length > 0 && !windows.some((window) => window.focused)) {
-    windows[0].focused = true;
-  }
-
-  return validateSnapshot({
+): Promise<BookmarkSnapshot> {
+  const roots = await api.bookmarks.getTree();
+  const toolbar = findBookmarksBar(roots);
+  const snapshot = {
     protocolVersion: PROTOCOL_VERSION,
     source: "chrome",
     generatedAt: new Date().toISOString(),
-    windows
-  });
+    bookmarks: (toolbar.children ?? []).map((node) => collectEntry(node, 0))
+  };
+  return validateSnapshot(snapshot);
 }

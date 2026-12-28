@@ -1,8 +1,8 @@
 # Native Messaging protocol
 
-Protocol version: 1. Encoding: UTF-8 JSON. Framing: four-byte native-endian unsigned length, followed by exactly that many payload bytes, as required by the browser Native Messaging API.
+Protocol version: 2. Encoding: UTF-8 JSON. Framing: four-byte native-endian unsigned length, followed by exactly that many payload bytes, as required by the browser Native Messaging API.
 
-Maximum inbound and outbound message size: 900 KiB. The host stays below the 1 MiB response limit enforced by Chromium-based browsers and Firefox.
+Maximum inbound and outbound message size: 900 KiB.
 
 ## Native host names and permissions
 
@@ -12,24 +12,43 @@ Maximum inbound and outbound message size: 900 KiB. The host stays below the 1 M
 | io.github.eiwosq.bookmarkssync.destination.firefox | destination | snapshot.read |
 | io.github.eiwosq.bookmarkssync.destination.chromium | destination | snapshot.read |
 
-The native host role and browser kind are fixed in a small platform launcher referenced by the Native Messaging manifest. Native Messaging manifests do not provide a custom argument field, so the launcher adds these fixed arguments before forwarding browser-supplied invocation metadata. The role is not supplied by the extension. This prevents a destination extension from escalating its privileges by changing a JSON field. Browsers append invocation metadata: Chromium supplies the caller origin (and on Windows a parent-window handle); Firefox supplies the host manifest path and add-on ID. The host parses these arguments separately from its own manifest-defined options.
+The host role and browser kind are fixed in a platform launcher referenced by the Native Messaging manifest. The launcher supplies fixed arguments before forwarding browser-supplied invocation metadata. The role is not supplied by the extension.
 
 ## Write request
 
 Allowed only through the source host:
 
-~~~json
+```json
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "type": "snapshot.write",
   "snapshot": {
-    "protocolVersion": 1,
+    "protocolVersion": 2,
     "source": "chrome",
     "generatedAt": "2026-12-28T12:00:00.000Z",
-    "windows": []
+    "bookmarks": [
+      {
+        "type": "folder",
+        "title": "Development",
+        "children": [
+          {
+            "type": "bookmark",
+            "title": "Documentation",
+            "url": "https://example.com/docs"
+          }
+        ]
+      },
+      {
+        "type": "bookmark",
+        "title": "Mail",
+        "url": "mailto:user@example.com"
+      }
+    ]
   }
 }
-~~~
+```
+
+Folder children and top-level entries are ordered arrays. The host validates the complete tree before atomically replacing the stored snapshot. An empty bookmarks array is valid because it represents an intentionally empty source Bookmarks Bar; a missing or malformed snapshot is rejected.
 
 A successful response contains ok: true and the stored snapshot timestamp. The host does not echo the complete snapshot to the writer.
 
@@ -37,42 +56,25 @@ A successful response contains ok: true and the stored snapshot timestamp. The h
 
 Allowed only through a destination host:
 
-~~~json
+```json
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "type": "snapshot.read"
 }
-~~~
+```
 
-A successful response contains the complete latest snapshot. If Chrome has not published a snapshot yet, the response has ok: false and an explanatory error.
+A successful response contains the complete latest bookmark snapshot. If Chrome has not published a snapshot yet, the response has ok: false and an explanatory error.
 
 ## Snapshot schema
 
-The snapshot must contain at least one window and at least one replicable tab. Empty snapshots are rejected so a transient source-extension startup failure or a snapshot containing only browser-internal pages cannot erase a destination browser's existing tabs.
+The snapshot contains protocolVersion 2, source chrome, a timezone-aware ISO 8601 generatedAt timestamp, and an ordered bookmarks array.
 
-The snapshot contains:
+A bookmark entry contains type=bookmark, title, and URL. A folder entry contains type=folder, title, and an ordered children array. Browser-specific bookmark IDs are omitted because IDs are local to each browser profile and are not portable.
 
-- protocolVersion: integer, currently 1.
-- source: exactly chrome.
-- generatedAt: timezone-aware ISO 8601 timestamp.
-- windows: ordered array of source windows.
+The tree may contain up to 20,000 entries and 64 nested folder levels. Titles are limited to 4,096 characters and URLs to 8,192 characters. The complete JSON snapshot is limited to 900 KiB.
 
-Each window contains sourceWindowId, contiguous zero-based index, focused, and ordered tabs.
-
-Each tab contains id, url, title, non-negative source index, windowId, windowIndex, pinned, active, and optional numeric lastAccessed. Tab indexes must be strictly increasing inside a window; gaps are allowed because unsupported browser-internal tabs may be filtered out by the source extension.
-
-Only http, https, and file URLs are accepted. Browser-internal pages, script URLs, embedded URL credentials, control characters, duplicate IDs, inconsistent window references, and malformed timestamps are rejected.
+Accepted URL schemes are http, https, ftp, file, mailto, and tel. URL credentials and script, data, extension, and browser-internal schemes are rejected.
 
 ## Errors
 
-Every complete, parseable request receives a response with:
-
-~~~json
-{
-  "protocolVersion": 1,
-  "ok": false,
-  "error": "Human-readable reason"
-}
-~~~
-
-Malformed or oversized frames terminate the host process because the message stream can no longer be trusted. Diagnostics go to standard error; standard output is reserved for Native Messaging frames only.
+Every complete, parseable request receives a response with protocolVersion 2, ok false, and a human-readable error. Malformed or oversized frames terminate the host process because the message stream can no longer be trusted. Diagnostics go to standard error; standard output is reserved for Native Messaging frames only.

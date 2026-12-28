@@ -1,10 +1,10 @@
 # Browser extensions
 
-The extension workspace builds three installable unpacked extensions from the shared TypeScript implementation:
+The extension workspace builds three packages from one shared TypeScript implementation:
 
-- chrome-source — Google Chrome is the only authoritative source.
-- firefox-destination — Firefox reads the Chrome snapshot and replaces its normal windows at startup.
-- chromium-destination — Edge or another Chromium-based browser reads the Chrome snapshot and replaces its normal windows at startup.
+- chrome-source — publishes the Chrome Bookmarks Bar.
+- firefox-destination — applies the snapshot to the Firefox Bookmarks Bar.
+- chromium-destination — applies the snapshot to the Edge, Brave, or Chromium Bookmarks Bar.
 
 ## Build
 
@@ -12,7 +12,7 @@ From the repository root:
 
 ~~~bash
 npm install
-npm run build
+npm run test:extensions
 ~~~
 
 Output directories:
@@ -21,26 +21,29 @@ Output directories:
 - apps/extension/dist/firefox-destination
 - apps/extension/dist/chromium-destination
 
-Load the relevant output folder as an unpacked extension in the browser's extension management page. Each browser installation has its own extension ID; pass that ID to the Native Messaging installer for that browser.
+Load the matching output folder as an unpacked extension. Each browser installation has its own extension ID; pass that ID to the Native Messaging installer.
 
-## Behavior
+## Source behavior
 
-### Chrome source
+The Chrome extension reads the built-in Bookmarks Bar folder using the bookmarks API. It copies direct bookmarks and nested folders, preserving titles, URLs, and sibling order. Bookmark create, remove, change, move, reorder, and import events schedule a debounced publication.
 
-The extension captures normal, non-private Chrome windows and replicable HTTP, HTTPS, and file tabs. It publishes a complete snapshot to the local source Native Messaging host after startup, extension installation/reload, and tab/window changes. Unsupported browser-internal pages and private windows are not captured.
+Only the Bookmarks Bar tree is included. Other Bookmarks, mobile bookmarks, and managed roots are not copied. JavaScript and browser-internal URL schemes are rejected by the snapshot validator instead of being propagated.
 
-### Destination browsers
+## Destination behavior
 
-At browser startup the extension waits briefly for session restoration to settle, reads the latest snapshot through its read-only Native Messaging host, creates all replacement windows and tabs, then removes the old normal windows. Incognito/private windows are not touched.
+The destination popup provides a manual synchronization action. The user must confirm before the target Bookmarks Bar is replaced. Automatic synchronization at browser startup is available as a separate opt-in and is off by default.
 
-The extension does not continuously update a destination browser while it is open. It reads again at the next browser startup. The toolbar popup has a manual synchronization button for testing or explicit refresh.
+Before changing the target tree, the extension stores a recursive backup in extension-local storage. It removes and recreates only the children of the built-in Bookmarks Bar. Other bookmark roots, open tabs, windows, and browser history are not queried or changed. If any operation fails, the extension attempts to rebuild the previous tree. A backup left by an interrupted process is restored before the next synchronization.
 
-### Safety
+The destination is not updated continuously while it remains open. Use the popup button for immediate synchronization, or enable startup synchronization.
 
-- A missing, invalid, empty, or oversized snapshot is rejected before any destination tab is changed.
-- Destination tabs are staged in new windows. If staging fails, the staged windows are removed and the original session is retained.
-- Only normal non-private windows are replaced.
-- The source host accepts writes only; the destination hosts accept reads only.
-- The host and extension both enforce a 900 KiB snapshot limit.
+## Safety and limitations
 
-The replacement operation is intentionally destructive for normal destination windows: it closes their existing tabs after staging the Chrome layout. Back up any destination-only tabs before first enabling the extension.
+- The source Chrome profile is authoritative; destination-only items inside the Bookmarks Bar are replaced.
+- The contents of Other Bookmarks are untouched.
+- An empty source Bookmarks Bar is supported, but manual synchronization requires explicit confirmation.
+- A managed/read-only destination item prevents replacement.
+- The snapshot size is limited to 900 KiB and bookmark nesting to 64 levels.
+- JavaScript, data, browser-internal, extension, and credential-bearing URLs are rejected.
+- The browser's visibility setting for the Bookmarks Bar is not synchronized. Toggle it separately with Ctrl+Shift+B.
+- Firefox's temporary add-on installation is for development; permanent distribution requires signing.

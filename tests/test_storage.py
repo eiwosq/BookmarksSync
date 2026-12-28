@@ -43,12 +43,12 @@ class StorageTests(unittest.TestCase):
             store = SnapshotStore(Path(directory))
             first = sample_snapshot()
             second = sample_snapshot()
-            second["windows"][0]["tabs"].pop()
+            second["bookmarks"].pop()
             store.write(first)
             store.write(second)
             self.assertEqual(store.read(), second)
             data = json.loads(store.snapshot_path.read_text(encoding="utf-8"))
-            self.assertEqual(len(data["windows"][0]["tabs"]), 1)
+            self.assertEqual(len(data["bookmarks"]), 1)
 
 
 if __name__ == "__main__":

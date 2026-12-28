@@ -1,14 +1,35 @@
 # BookmarksSync
 
-A local, one-way browser tab replication tool. Google Chrome is the single source of truth. Firefox and one selected Chromium-based browser read the latest Chrome snapshot when they start and replace their normal browser windows with it.
+A local, one-way bookmark synchronization tool. Google Chrome is the source of truth. BookmarksSync copies the contents of Chrome's built-in Bookmarks Bar to the built-in Bookmarks Bar of Edge, Firefox, or one selected Chromium-based browser.
 
-No remote server, cloud account, or network listener is used.
+No cloud service, account, network listener, or remote server is used.
 
-## Project status
+## What is synchronized
 
-- **Native host:** Python implementation with protocol validation, role-separated permissions, atomic local storage, and cross-platform installers.
-- **Browser extensions:** implemented for Chrome source, Firefox destination, and one Chromium destination.
-- **Build and tests:** TypeScript type-checking, three extension builds, browser-state unit tests, Linux installer integration tests, and Windows installer integration tests are wired into GitHub Actions.
+- All bookmarks directly inside Chrome's Bookmarks Bar.
+- All nested folders and their contents.
+- Folder names, bookmark titles, URLs, and item order.
+
+The destination's built-in Bookmarks Bar is replaced with the Chrome copy. This is intentionally one-way: destination-only items inside that bar are removed after a backup is created.
+
+The following are not modified:
+- Other Bookmarks / Other Favorites.
+- Mobile bookmarks and managed bookmark roots.
+- Open tabs, windows, browsing history, cookies, passwords, and browser sessions.
+
+The browser's setting that shows or hides the Bookmarks Bar is independent of its contents. Use Ctrl+Shift+B in Chrome or Edge to show or hide the bar.
+
+## Synchronization behavior
+
+**Chrome source:** publishes a complete Bookmarks Bar snapshot when the extension starts and after bookmark creation, deletion, rename, move, reorder, or import events. Updates are debounced.
+
+**Destination:** reads the latest snapshot when the user selects Synchronize bookmarks now. Automatic synchronization at browser startup is available as an explicit opt-in in the destination extension popup. It is disabled by default.
+
+A destination browser that remains open does not automatically receive each Chrome change. Use the popup's manual synchronization button or restart the destination browser when startup sync is enabled.
+
+The destination extension asks for confirmation before a manual replacement. Enabling automatic startup sync also requires confirmation. The existing destination Bookmarks Bar is stored in extension-local storage before any bookmark is removed. If writing fails, the extension attempts to restore the previous tree. If a browser or extension process is interrupted during the operation, a pending backup is recovered before another synchronization is attempted.
+
+An actually empty Chrome Bookmarks Bar is a valid source state and can clear the destination bar after explicit user confirmation. A missing or invalid snapshot is rejected before destination bookmarks are changed.
 
 ## Build the browser extensions
 
@@ -19,7 +40,7 @@ npm install
 npm run test:extensions
 ~~~
 
-The ready-to-load extension directories are generated here:
+Generated unpacked extension directories:
 
 - apps/extension/dist/chrome-source
 - apps/extension/dist/firefox-destination
@@ -27,61 +48,63 @@ The ready-to-load extension directories are generated here:
 
 Load the matching directory as an unpacked extension:
 
-- Chrome: open chrome://extensions, enable Developer mode, choose **Load unpacked**, and select chrome-source.
-- Firefox: open about:debugging#/runtime/this-firefox, choose **Load Temporary Add-on**, and select the generated Firefox manifest.json. For a permanent installation, the add-on must be packaged and signed for distribution.
-- Edge: open edge://extensions, enable Developer mode, choose **Load unpacked**, and select chromium-destination.
+- Chrome: open chrome://extensions, enable Developer mode, select **Load unpacked**, and choose chrome-source.
+- Edge: open edge://extensions, enable Developer mode, select **Load unpacked**, and choose chromium-destination.
+- Firefox: open about:debugging#/runtime/this-firefox, select **Load Temporary Add-on**, and choose firefox-destination/manifest.json. A permanent Firefox release requires packaging and signing.
 
-Copy each installed extension ID from its browser's extension management page. Firefox's ID is fixed as bookmarkssync@eiwosq.github.io.
+Copy each extension ID from its browser's extension management page. Firefox's ID is bookmarkssync@eiwosq.github.io.
 
 ## Install the Native Messaging host
 
-Install the host after the extensions are loaded, using the IDs shown by the browsers.
+After loading the extensions, register their IDs with the Native Messaging host installer.
 
-Windows PowerShell:
+Windows PowerShell, Chrome to Edge:
 
 ~~~powershell
-.\platforms\windows\install.ps1 -ChromeSourceExtensionId '<Chrome extension ID>' -FirefoxDestinationExtensionId 'bookmarkssync@eiwosq.github.io' -ChromiumBrowser 'Edge' -ChromiumDestinationExtensionId '<Edge extension ID>'
+.\platforms\windows\install.ps1 -ChromeSourceExtensionId '<Chrome extension ID>' -FirefoxDestinationExtensionId '' -ChromiumBrowser 'Edge' -ChromiumDestinationExtensionId '<Edge extension ID>'
 ~~~
 
-Linux:
+Linux, Chrome to Edge:
 
 ~~~bash
 ./platforms/linux/install.sh \
   --chrome-source-id '<Chrome extension ID>' \
-  --firefox-destination-id 'bookmarkssync@eiwosq.github.io' \
+  --firefox-destination-id '' \
   --chromium-browser edge \
   --chromium-destination-id '<Edge extension ID>'
 ~~~
 
-The Linux installer also accepts brave or chromium as the selected Chromium destination. The Windows installer accepts Edge, Brave, or Chromium.
+Brave or Chromium can be selected instead of Edge. One Chromium destination browser is registered per installer invocation. Firefox can be registered instead of, or in addition to, the selected Chromium destination.
 
-Restart the browsers after registering the Native Messaging hosts. Keep the extension output folders in place; rerun the host installer if an extension ID changes.
+Restart the browsers after registering or changing Native Messaging hosts. Keep the unpacked extension directories at the same paths; rerun the installer if an extension ID changes.
 
-## Behavior and safety
+## Upgrade from the previous tab-sync build
 
-**Chrome source:** publishes a complete snapshot when the extension starts, when it is installed/updated, and after tab/window changes. It includes normal, non-private windows and HTTP, HTTPS, and file tabs. Browser-internal pages and private windows are not captured.
+Version 0.2 synchronized open tabs and could replace ordinary destination windows. Do not keep that old destination extension enabled.
 
-**Firefox and Chromium destinations:** read the latest snapshot at browser startup. They wait briefly for session restoration to settle, create all replacement windows and tabs, then close the old normal windows. Incognito/private windows are not touched. If the host is unavailable or the snapshot is invalid, the existing session is left unchanged.
+1. Remove the old BookmarksSync extension from Chrome and Edge.
+2. Pull the updated repository and run npm install.
+3. Run npm run test:extensions.
+4. Load the new chrome-source and chromium-destination directories.
+5. Copy the new extension IDs and rerun the Windows or Linux installer.
+6. Open the Chrome extension popup and publish the Bookmarks Bar.
+7. Open the Edge extension popup and run Synchronize bookmarks now.
 
-A destination browser does not follow Chrome changes while it remains open. It reads again at its next startup. The toolbar popup also has a **Synchronize tabs now** button for explicit refresh.
-
-The first synchronization can be started by restarting the destination browser or using the toolbar button. Installing the extension alone does not immediately destroy the browser's current tabs.
-
-**Important:** synchronization is intentionally one-way and destructive for normal windows in the destination browser. Destination-only normal tabs are closed after the Chrome layout has been staged successfully. Back up destination-only tabs before first enabling synchronization.
+The new Native Messaging protocol uses version 2; old tab snapshots are not interpreted as bookmark data.
 
 ## Data and privacy
 
-The latest snapshot is stored locally:
+The latest source snapshot is stored locally:
 
 - Windows: %LOCALAPPDATA%\BookmarksSync\data\snapshot.json
 - Linux: $XDG_STATE_HOME/bookmarkssync/snapshot.json, defaulting to ~/.local/state/bookmarkssync/snapshot.json.
 
-BOOKMARKSSYNC_DATA_DIR overrides the data directory. The snapshot contains open-tab URLs and titles. It is not transmitted over the network. See docs/security.md, docs/architecture.md, and docs/browser-extensions.md.
+BOOKMARKSSYNC_DATA_DIR overrides the data directory. The file contains bookmark titles, URLs, and nested folder structure. URLs can include private information such as tokens in query strings; do not share the snapshot file.
 
 ## Repository layout
 
 - apps/extension/ — shared WebExtensions TypeScript source, browser manifests, build script, and generated extension directories.
 - src/bookmarkssync/ — cross-platform Native Messaging host.
 - platforms/windows/ and platforms/linux/ — per-user installers and uninstallers.
-- tests/ — Python and Node.js tests.
+- tests/ — Python, Node.js, and platform installer tests.
 - docs/ — architecture, protocol, security, installation, and development documentation.

@@ -1,17 +1,13 @@
 {
   "name": "bookmarks-sync",
   "private": true,
-  "version": "0.2.0",
-  "description": "Local one-way browser tab replication from Google Chrome to other browsers.",
-  "workspaces": [
-    "apps/extension"
-  ],
+  "version": "0.3.0",
+  "description": "Local one-way Chrome Bookmarks Bar synchronization to other browsers.",
+  "workspaces": ["apps/extension"],
   "scripts": {
     "build": "npm --workspace apps/extension run build",
     "typecheck": "npm --workspace apps/extension run typecheck",
     "test:extensions": "npm run typecheck && npm run build && node --test tests/extensions.test.mjs"
   },
-  "engines": {
-    "node": ">=20"
-  }
+  "engines": { "node": ">=20" }
 }

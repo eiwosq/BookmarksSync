@@ -100,7 +100,7 @@ import json, sys
 name, permission_type, extension_id, output, launcher_path = sys.argv[1:]
 manifest = {
     "name": name,
-    "description": "BookmarksSync local tab snapshot bridge",
+    "description": "BookmarksSync local bookmark snapshot bridge",
     "path": launcher_path,
     "type": "stdio",
 }
@@ -159,5 +159,5 @@ if [[ -n "$FIREFOX_DESTINATION_ID" ]]; then
 fi
 
 echo "BookmarksSync Native Messaging host installed in: $APP_DIR"
-echo "Snapshot data will be stored under: ${XDG_STATE_HOME:-$HOME/.local/state}/bookmarkssync"
+echo "Bookmark snapshot data will be stored under: ${XDG_STATE_HOME:-$HOME/.local/state}/bookmarkssync"
 echo 'Restart affected browsers after installing or changing Native Messaging registrations.'

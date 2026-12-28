@@ -1,4 +1,4 @@
-"""Local management commands for the saved Chrome tab snapshot."""
+"""Local management commands for the saved Chrome Bookmarks Bar snapshot."""
 
 from __future__ import annotations
 
@@ -14,22 +14,38 @@ from .storage import SnapshotStore, StorageError
 
 
 def _summary(snapshot: dict[str, Any]) -> dict[str, Any]:
-    windows = snapshot["windows"]
+    bookmarks = 0
+    folders = 0
+
+    def visit(entry: dict[str, Any]) -> None:
+        nonlocal bookmarks, folders
+        if entry["type"] == "bookmark":
+            bookmarks += 1
+        else:
+            folders += 1
+            for child in entry["children"]:
+                visit(child)
+
+    for entry in snapshot["bookmarks"]:
+        visit(entry)
     return {
         "generatedAt": snapshot["generatedAt"],
-        "windows": len(windows),
-        "tabs": sum(len(window["tabs"]) for window in windows),
+        "bookmarks": bookmarks,
+        "folders": folders,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="bookmarkssync", description="Inspect or manage the local Chrome tab snapshot")
+    parser = argparse.ArgumentParser(
+        prog="bookmarkssync",
+        description="Inspect or manage the local Chrome Bookmarks Bar snapshot",
+    )
     parser.add_argument("--version", action="version", version=f"BookmarksSync {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser("status", help="Show whether a snapshot exists and its size")
-    subparsers.add_parser("show", help="Print the complete saved snapshot (contains URLs and titles)")
-    subparsers.add_parser("clear", help="Delete the saved snapshot")
-    validate_parser = subparsers.add_parser("validate", help="Validate a snapshot JSON file")
+    subparsers.add_parser("status", help="Show whether a bookmark snapshot exists and its size")
+    subparsers.add_parser("show", help="Print the complete saved snapshot (contains bookmark URLs)")
+    subparsers.add_parser("clear", help="Delete the saved bookmark snapshot")
+    validate_parser = subparsers.add_parser("validate", help="Validate a bookmark snapshot JSON file")
     validate_parser.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     store = SnapshotStore()
@@ -49,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "clear":
             store.clear()
-            print(f"Removed snapshot: {store.snapshot_path}")
+            print(f"Removed bookmark snapshot: {store.snapshot_path}")
             return 0
 
         raw = json.loads(args.path.read_text(encoding="utf-8"))

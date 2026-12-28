@@ -10,8 +10,12 @@
     <main>
       <h1>BookmarksSync</h1>
       <p id="status" role="status">Loading…</p>
-      <button id="run" type="button">Synchronize tabs now</button>
-      <p class="hint">Synchronization is local. Destination tabs are replaced only after a complete Chrome snapshot has been read.</p>
+      <button id="run" type="button">Synchronize bookmarks now</button>
+      <label id="auto-setting" class="setting">
+        <input id="auto-sync" type="checkbox">
+        <span>Automatically synchronize when Edge starts</span>
+      </label>
+      <p class="hint">Only the Bookmarks Bar is synchronized. Other bookmark folders and open tabs are left unchanged.</p>
     </main>
     <script type="module" src="shared/popup.js"></script>
   </body>

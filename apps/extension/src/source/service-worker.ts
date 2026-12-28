@@ -1,44 +1,23 @@
 import { getBrowserApi } from "../shared/browser-api.js";
-import { collectSnapshot } from "./collect-snapshot.js";
 import { writeSnapshot } from "../shared/native-messaging.js";
+import { collectSnapshot } from "./collect-snapshot.js";
 
 const api = getBrowserApi();
-const UPDATE_DEBOUNCE_MS = 180;
+const UPDATE_DEBOUNCE_MS = 350;
 
 let updateTimer: ReturnType<typeof setTimeout> | undefined;
-let snapshotDirty = false;
 let publishing: Promise<void> | undefined;
-
-function scheduleSnapshotUpdate(): void {
-  snapshotDirty = true;
-  if (updateTimer !== undefined) clearTimeout(updateTimer);
-  updateTimer = setTimeout(() => {
-    updateTimer = undefined;
-    void publishLatestSnapshot().catch((error: unknown) => {
-      console.error("BookmarksSync could not publish the Chrome snapshot:", error);
-    });
-  }, UPDATE_DEBOUNCE_MS);
-}
+let dirty = false;
 
 async function publishLatestSnapshot(): Promise<void> {
-  snapshotDirty = true;
-  if (updateTimer !== undefined) {
-    clearTimeout(updateTimer);
-    updateTimer = undefined;
-  }
-
+  dirty = true;
   if (publishing) return publishing;
 
   publishing = (async () => {
-    while (snapshotDirty) {
-      snapshotDirty = false;
+    while (dirty) {
+      dirty = false;
       const snapshot = await collectSnapshot(api);
       await writeSnapshot(snapshot);
-      const tabCount = snapshot.windows.reduce((sum, window) => sum + window.tabs.length, 0);
-      console.info(
-        "BookmarksSync published " + snapshot.windows.length +
-        " Chrome window(s) and " + tabCount + " tab(s)."
-      );
     }
   })();
 
@@ -46,47 +25,37 @@ async function publishLatestSnapshot(): Promise<void> {
     await publishing;
   } finally {
     publishing = undefined;
-    if (snapshotDirty) scheduleSnapshotUpdate();
+    if (dirty) void publishLatestSnapshot().catch(logPublishError);
   }
 }
 
-api.runtime.onInstalled.addListener(() => {
-  void publishLatestSnapshot().catch((error: unknown) => {
-    console.error("BookmarksSync initial Chrome snapshot failed:", error);
-  });
-});
+function logPublishError(error: unknown): void {
+  console.error("BookmarksSync could not publish the Chrome Bookmarks Bar:", error);
+}
 
-api.runtime.onStartup.addListener(() => {
-  void publishLatestSnapshot().catch((error: unknown) => {
-    console.error("BookmarksSync startup snapshot failed:", error);
-  });
-});
+function schedulePublish(): void {
+  if (updateTimer !== undefined) clearTimeout(updateTimer);
+  updateTimer = setTimeout(() => {
+    updateTimer = undefined;
+    void publishLatestSnapshot().catch(logPublishError);
+  }, UPDATE_DEBOUNCE_MS);
+}
 
-api.tabs.onCreated.addListener(scheduleSnapshotUpdate);
-api.tabs.onRemoved.addListener(scheduleSnapshotUpdate);
-api.tabs.onMoved.addListener(scheduleSnapshotUpdate);
-api.tabs.onAttached.addListener(scheduleSnapshotUpdate);
-api.tabs.onDetached.addListener(scheduleSnapshotUpdate);
-api.tabs.onReplaced.addListener(scheduleSnapshotUpdate);
-api.tabs.onActivated.addListener(scheduleSnapshotUpdate);
-api.tabs.onUpdated.addListener((_tabId, changeInfo) => {
-  if (changeInfo.url !== undefined ||
-      changeInfo.title !== undefined ||
-      changeInfo.pinned !== undefined) {
-    scheduleSnapshotUpdate();
+api.bookmarks.onCreated.addListener(schedulePublish);
+api.bookmarks.onRemoved.addListener(schedulePublish);
+api.bookmarks.onChanged.addListener(schedulePublish);
+api.bookmarks.onMoved.addListener(schedulePublish);
+api.bookmarks.onChildrenReordered.addListener(schedulePublish);
+api.bookmarks.onImportEnded.addListener(schedulePublish);
+
+api.runtime.onInstalled.addListener(schedulePublish);
+api.runtime.onStartup.addListener(schedulePublish);
+
+api.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+  if (typeof message !== "object" || message === null ||
+      (message as { type?: string }).type !== "bookmarkssync.publish-now") {
+    return false;
   }
-});
-
-api.windows.onCreated.addListener(scheduleSnapshotUpdate);
-api.windows.onRemoved.addListener(scheduleSnapshotUpdate);
-api.windows.onFocusChanged.addListener(scheduleSnapshotUpdate);
-
-// Capture immediately when the background context is first evaluated, including
-// after extension reload/update. Tab/window events keep the snapshot current later.
-scheduleSnapshotUpdate();
-
-api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== "bookmarkssync.publish-now") return;
 
   void publishLatestSnapshot().then(
     () => sendResponse({ ok: true }),
@@ -97,3 +66,5 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   );
   return true;
 });
+
+schedulePublish();

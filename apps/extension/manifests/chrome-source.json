@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
   "name": "BookmarksSync — Chrome Source",
-  "version": "0.2.0",
-  "description": "Publishes the complete Chrome tab layout to the local BookmarksSync host.",
-  "minimum_chrome_version": "110",
+  "version": "0.3.0",
+  "description": "Publishes the Chrome Bookmarks Bar to the local BookmarksSync host.",
+  "minimum_chrome_version": "134",
   "permissions": [
-    "tabs",
+    "bookmarks",
     "nativeMessaging"
   ],
   "background": {

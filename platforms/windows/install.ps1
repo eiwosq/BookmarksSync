@@ -86,7 +86,7 @@ function Write-NativeManifest {
     )
     $manifest = [ordered]@{
         name = $Name
-        description = 'BookmarksSync local tab snapshot bridge'
+        description = 'BookmarksSync local bookmark snapshot bridge'
         path = $HostPath
         type = 'stdio'
     }
@@ -147,5 +147,5 @@ if ($FirefoxDestinationExtensionId) {
 
 Write-Host "BookmarksSync Native Messaging host installed in: $InstallRoot"
 Write-Host "Registered $registered browser host entr(y/ies)."
-Write-Host 'Snapshot data is kept separately under %LOCALAPPDATA%\BookmarksSync\data and is not removed by upgrades.'
+Write-Host 'Bookmark snapshot data is kept separately under %LOCALAPPDATA%\BookmarksSync\data and is not removed by upgrades.'
 Write-Host 'Restart the affected browsers after installing or changing Native Messaging registrations.'
